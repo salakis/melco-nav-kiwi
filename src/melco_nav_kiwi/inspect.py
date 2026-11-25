@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Identify the media profile of a disc image.
 
 Inspection reads the UDF root directory, the loader catalog and the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Write a byte range of one logical map file from an identified image.
 
 Two media carry the logical files, and each is read differently:

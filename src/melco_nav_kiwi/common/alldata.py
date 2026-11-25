@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read the KIWI ``ALLDATA`` management catalog.
 
 The sampled catalogs are 4,096 bytes.  Inspection reads the header

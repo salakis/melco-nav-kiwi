@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Command line interface for the KIWI map tools.
 
 ``melco-nav-kiwi inspect`` identifies one or more disc images.  Every

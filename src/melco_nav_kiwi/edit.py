@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Select and edit one existing shape on a complete two-disc MMM+ set."""
 
 from __future__ import annotations

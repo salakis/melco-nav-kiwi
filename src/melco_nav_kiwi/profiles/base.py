@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Rules shared by the media profiles.
 
 A profile states which loader families and which root directory entries

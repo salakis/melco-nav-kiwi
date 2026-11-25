@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Generate the synthetic parcel demo.
 
 The demo builds a fictional parcel with one T-junction, checks that it

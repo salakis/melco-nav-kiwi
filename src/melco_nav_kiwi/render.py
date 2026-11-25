@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Draw decoded parcel geometry as a deterministic SVG view.
 
 The renderer works from the decoded model only: a local grid in metres,

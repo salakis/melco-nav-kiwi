@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Locate a sampled KIWI road shape and replace its interpolation points."""
 
 from __future__ import annotations

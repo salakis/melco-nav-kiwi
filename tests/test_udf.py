@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Tests for the UDF 1.02 bridge reader."""
 
 from __future__ import annotations

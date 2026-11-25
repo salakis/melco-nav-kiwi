@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read the ISO 9660 identifiers of the UDF bridge.
 
 The KIWI media carry an ISO 9660 primary volume descriptor and, on the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """End-to-end inspection of generated on-disk images."""
 
 from __future__ import annotations

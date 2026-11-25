@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Author a two-disc MMM+ set with one additional display road."""
 
 from __future__ import annotations

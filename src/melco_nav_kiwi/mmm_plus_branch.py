@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Append one display-only branch to an existing MMM+ junction."""
 
 from __future__ import annotations

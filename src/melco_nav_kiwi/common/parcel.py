@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read and write the simple main-map parcel and road records.
 
 The module covers one parcel frame: the 86-byte distribution header, the

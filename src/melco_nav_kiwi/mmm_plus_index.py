@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Resolve a named level-zero slot in the MMM+ parcel management index."""
 
 from __future__ import annotations

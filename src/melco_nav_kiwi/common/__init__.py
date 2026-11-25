@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Shared KIWI structures and disc access."""
 
 from __future__ import annotations

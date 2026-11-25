@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Optional checks against privately supplied disc images.
 
 Set ``MELCO_NAV_KIWI_IMAGES`` to a list of image paths separated by the

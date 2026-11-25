@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read the module catalog at the start of ``LOADING.KWI``.
 
 A loader file starts with a two-byte system count and two reserved bytes.

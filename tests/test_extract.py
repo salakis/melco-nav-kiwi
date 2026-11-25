@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Tests for the one-command logical file extractor.
 
 Every image is generated here: the map files are byte patterns and the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """The authoring checks use a generated install disc."""
 
 from contextlib import redirect_stdout

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Tests for the media profile rules."""
 
 from __future__ import annotations

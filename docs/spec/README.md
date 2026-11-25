@@ -20,5 +20,7 @@ A profile supplies access to logical files such as `0.1` and
 space. The common codec owns binary layouts demonstrated across profiles.
 Each section describes the scope of its sample checks.
 The same profile can identify multiple loader targets. The profile defines
-the media layout, and the verification notes identify the hardware or emulator
-used to test it.
+the media layout, and the verification notes identify the hardware or
+emulator used to test it. The emulator checks were made on
+[melco-nav-emu](https://github.com/salakis/melco-nav-emu), which boots a
+unit's own firmware and map data.

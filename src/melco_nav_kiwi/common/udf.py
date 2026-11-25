@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read the UDF 1.02 volume that carries KIWI map files.
 
 Only what a metadata inspection needs is implemented: the anchor at sector

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """MMM runtime DVD media for CU-P28 and CU-P2001E.
 
 The guest reads the logical map files from the runtime disc, so the root

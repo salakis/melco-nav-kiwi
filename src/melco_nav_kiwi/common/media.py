@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """A disc image as the inspection layer sees it.
 
 This joins the UDF volume with the ISO 9660 identifiers and exposes the

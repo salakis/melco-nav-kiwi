@@ -21,6 +21,12 @@ Profiles reuse KIWI record layouts verified across media. The [specification
 index](docs/spec/README.md) links to those layouts and the verification results
 for each profile and hardware target.
 
+The hardware checks cited in those notes were made on
+[melco-nav-emu](https://github.com/salakis/melco-nav-emu), a QEMU-based
+emulator for the same head units. It runs a unit's own firmware and map
+data, so it can install a disc this package rebuilt. This package reads and
+writes media; the emulator boots it. Install it separately.
+
 ## Install
 
 The package needs Python 3.9 or newer, uses only the standard library and
@@ -158,9 +164,10 @@ labels before publishing to a new path. Allow room beside the output
 path for both a temporary copy of the source files and the resulting ISO.
 The remaining commands use Python's standard library.
 
-The rebuilt ISO has new filesystem metadata and sector placement. A
-CU-P2006 emulator installed a rebuilt two-disc pair and displayed its map.
-A second installation also displayed a single
+The rebuilt ISO has new filesystem metadata and sector placement. The
+[melco-nav-emu](https://github.com/salakis/melco-nav-emu) `cup2006` machine
+installed a rebuilt two-disc pair and displayed its map. A second
+installation also displayed a single
 [GeoJSON shape edit](docs/spec/mmm-plus-hdd/parcels.md#replace-one-links-shape-from-geojson)
 delivered through the same MMM+ disc layout.
 
@@ -254,9 +261,15 @@ discs. Those checks skip when the variable is empty.
 ## Scope and licence
 
 This project is independent work. It is not affiliated with, endorsed by or
-supported by Volvo, Melco or any navigation-system vendor. Product names and
-model numbers identify the media a layout was observed on; they remain the
-property of their owners. No map data, disc image or vendor manual is
-distributed here. The tests build their own media and never need a disc.
+supported by Volvo, Mitsubishi Electric (MELCO) or any navigation-system
+vendor. Product names and model numbers identify the media a layout was
+observed on; they remain the property of their owners. No map data, disc
+image or vendor manual is distributed here. The tests build their own media
+and never need a disc.
 
 The code and documentation are released under the [MIT licence](LICENSE).
+That licence is one-way compatible with the emulator above, which is
+`GPL-2.0-or-later`: [melco-nav-emu](https://github.com/salakis/melco-nav-emu)
+may include this code and ship the combined work under the GPL, while this
+package stays MIT for everyone else. Nothing from that repository is
+included here, so this tree carries no QEMU or GPL obligation.

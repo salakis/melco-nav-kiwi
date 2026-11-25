@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read the ``P2006.SCE`` install manifest and its compressed volumes.
 
 An MMM+ installation disc carries one plaintext, tab-separated install

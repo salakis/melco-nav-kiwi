@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Tests for the simple parcel and road record codec."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Read a range of an installed file from MMM+ install volumes.
 
 An MMM+ installation disc does not carry the map files it installs.  It

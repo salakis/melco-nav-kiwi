@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Build small synthetic UDF 1.02 / ISO 9660 bridge images for the tests.
 
 The builder writes the descriptor grammar that the sampled media use: an

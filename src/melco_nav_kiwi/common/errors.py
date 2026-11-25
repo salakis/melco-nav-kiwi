@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Errors raised while reading a disc image."""
 
 from __future__ import annotations

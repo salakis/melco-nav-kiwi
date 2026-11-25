@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Tests for reading a range out of MMM+ install volumes.
 
 Every disc here is generated: the installed layout, the volume contents

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """Rebuild the files of one MMM+ installation disc as a UDF bridge."""
 
 from __future__ import annotations

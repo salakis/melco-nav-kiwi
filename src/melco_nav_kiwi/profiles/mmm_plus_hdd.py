@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 salakis
 """MMM+ HDD installation media for CU-P2006.
 
 CU-P2006 installs its runtime map from compressed volumes in ``MAP/``
