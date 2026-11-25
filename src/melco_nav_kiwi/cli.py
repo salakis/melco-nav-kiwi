@@ -1,0 +1,284 @@
+"""Command line interface for the KIWI map tools.
+
+``melco-nav-kiwi inspect`` identifies one or more disc images.  Every
+input is processed even when an earlier one fails; the exit status is
+nonzero when any input did.  ``melco-nav-kiwi extract`` writes one byte
+range of a logical map file, either from a root-level file on a runtime
+DVD or from the compressed install volumes of an MMM+ disc set, and
+``melco-nav-kiwi demo`` generates a synthetic parcel, edits it and writes
+both parcel binaries and both views to a directory the caller names.
+``melco-nav-kiwi remaster`` rebuilds and verifies an MMM+ install disc.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Dict, List, Optional, Sequence
+
+from . import __version__
+from .branch_edit import COMMAND as ADD_BRANCH, add_branch, show_branch
+from .common import MediaError
+from .demo import format_demo, run_demo
+from .edit import MAP_TARGETS, ShapeSelector, edit_road, show_shape
+from .extract import extract_range, format_extract
+from .inspect import format_report, inspect_image
+from .mmm_plus_index import ParcelSelector
+from .remaster import remaster_image
+
+EXIT_OK = 0
+EXIT_IMAGE_FAILED = 1
+EXIT_EXTRACT_FAILED = 1
+EXIT_DEMO_FAILED = 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="melco-nav-kiwi",
+        description="KIWI format documentation and tools for inspecting and editing Melco map media.",
+    )
+    parser.add_argument(
+        "--version", action="version", version="%(prog)s " + __version__
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    inspect = commands.add_parser(
+        "inspect",
+        help="identify the media profile of disc images",
+        description=(
+            "Read the UDF directory and catalog metadata of each image and "
+            "report its media profile."
+        ),
+    )
+    inspect.add_argument(
+        "--json", action="store_true",
+        help="write one JSON array for all images instead of text",
+    )
+    inspect.add_argument(
+        "images", metavar="IMAGE", nargs="+",
+        help="disc image, for example an ISO file",
+    )
+
+    extract = commands.add_parser(
+        "extract",
+        help="write one byte range of a logical map file",
+        description=(
+            "Read a byte range of one logical map file and write it to PATH. "
+            "Without --disc the range comes from a root-level file on an MMM "
+            "runtime DVD. With --disc the range is assembled from the "
+            "compressed install volumes of an MMM+ disc set."
+        ),
+    )
+    extract.add_argument(
+        "image", metavar="IMAGE", help="disc image, for example an ISO file",
+    )
+    extract.add_argument(
+        "file", metavar="FILE",
+        help="logical map file, for example REGION.KWI or 0.1",
+    )
+    extract.add_argument(
+        "--offset", metavar="N", type=int, required=True,
+        help="byte offset inside the logical file",
+    )
+    extract.add_argument(
+        "--length", metavar="N", type=int, required=True,
+        help="number of bytes to write",
+    )
+    extract.add_argument(
+        "--out", metavar="PATH", required=True,
+        help="destination file for the extracted bytes",
+    )
+    extract.add_argument(
+        "--disc", metavar="IMAGE", action="append", default=[],
+        help=(
+            "companion MMM+ installation image holding part of the install "
+            "volumes; repeat it once per disc of the set"
+        ),
+    )
+
+    remaster = commands.add_parser(
+        "remaster", help="rebuild and verify one MMM+ installation ISO",
+    )
+    remaster.add_argument("image", metavar="IMAGE", help="source installation disc")
+    remaster.add_argument(
+        "--out", metavar="ISO", required=True, help="new output image path",
+    )
+
+    edit = commands.add_parser(
+        "edit-road", help="export or reshape one link on a two-disc MMM+ set",
+    )
+    edit.add_argument("first", metavar="IMAGE")
+    edit.add_argument("second", metavar="IMAGE")
+    edit.add_argument("--target", choices=MAP_TARGETS, required=True)
+    edit.add_argument("--parcel-offset", type=int, required=True,
+                      help="parcel byte offset in the installed target")
+    edit.add_argument("--class", type=int, dest="display_class", required=True,
+                      help="zero-based display class")
+    edit.add_argument("--chain", type=int, required=True, help="zero-based chain in the class")
+    edit.add_argument("--link", type=int, required=True, help="zero-based link in the chain")
+    action = edit.add_mutually_exclusive_group(required=True)
+    action.add_argument("--show", action="store_true", help="print the selected link as GeoJSON")
+    action.add_argument("--geojson", metavar="FILE", help="replacement LineString")
+    edit.add_argument("--out", metavar="DIR", help="new directory for the two edited ISOs")
+
+    branch = commands.add_parser(
+        ADD_BRANCH, help="add one display road to an indexed MMM+ parcel",
+    )
+    branch.add_argument("first", metavar="IMAGE")
+    branch.add_argument("second", metavar="IMAGE")
+    branch.add_argument("--parcel", nargs=3, type=int, required=True,
+                        metavar=("SET", "BLOCK", "SLOT"),
+                        help="zero-based indices from PAR_MNG.ME")
+    branch.add_argument("--subslot", type=int, help="zero-based slot in a split parcel")
+    branch.add_argument("--junction", nargs=3, type=int, required=True,
+                        metavar=("CLASS", "CHAIN", "NODE"), help="zero-based junction anchor")
+    action = branch.add_mutually_exclusive_group(required=True)
+    action.add_argument("--show", action="store_true", help="report the parcel and anchor as JSON")
+    action.add_argument("--geojson", metavar="FILE", help="eight-position LineString to append")
+    branch.add_argument("--out", metavar="DIR", help="new directory for the two authored ISOs")
+    branch.add_argument("--preserve-layout", action="store_true",
+                        help="copy optical extents in place when the updated files fit")
+
+    demo = commands.add_parser(
+        "demo",
+        help="generate a synthetic parcel, edit it and render both views",
+        description=(
+            "Generate a fictional T-junction parcel, check its byte-exact "
+            "round trip, add one connected road, decode the edited bytes and "
+            "write both parcels and both views to DIR."
+        ),
+    )
+    demo.add_argument(
+        "--out", metavar="DIR", required=True,
+        help="directory for the two parcel binaries and the two views",
+    )
+    return parser
+
+
+def _failure(path: str, error: Exception) -> Dict[str, object]:
+    entry: Dict[str, object] = {
+        "image": path,
+        "status": "error",
+        "error": str(error),
+    }
+    details = getattr(error, "details", None)
+    if details:
+        entry["details"] = details
+    return entry
+
+
+def _diagnose(path: str, error: Exception) -> None:
+    print("%s: %s" % (path, error), file=sys.stderr)
+    details = getattr(error, "details", None) or {}
+    families = details.get("loader_families")
+    if families:
+        print("  loader families: %s" % ", ".join(families), file=sys.stderr)
+    for key, missing in (details.get("unmet_requirements") or {}).items():
+        if missing:
+            print("  %s still needs %s" % (key, ", ".join(missing)),
+                  file=sys.stderr)
+
+
+def inspect_command(paths: Sequence[str], as_json: bool) -> int:
+    reports: List[Dict[str, object]] = []
+    failed = False
+    for path in paths:
+        try:
+            reports.append(inspect_image(path))
+        except (OSError, MediaError) as error:
+            failed = True
+            reports.append(_failure(path, error))
+            _diagnose(path, error)
+    if as_json:
+        print(json.dumps(reports, indent=2))
+    else:
+        for report in reports:
+            if report["status"] == "ok":
+                print("\n".join(format_report(report)))
+                print()
+    return EXIT_IMAGE_FAILED if failed else EXIT_OK
+
+
+def extract_command(image: str, name: str, offset: int, length: int,
+                    out: str, discs: Sequence[str] = ()) -> int:
+    try:
+        report = extract_range(image, name, offset, length, out, discs)
+    except (OSError, MediaError) as error:
+        _diagnose(image, error)
+        return EXIT_EXTRACT_FAILED
+    print(format_extract(report))
+    return EXIT_OK
+
+
+def demo_command(out: str) -> int:
+    try:
+        report = run_demo(out)
+    except (OSError, MediaError, RuntimeError) as error:
+        print("%s: %s" % (out, error), file=sys.stderr)
+        return EXIT_DEMO_FAILED
+    print("\n".join(format_demo(report)))
+    return EXIT_OK
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "inspect":
+        return inspect_command(args.images, args.json)
+    if args.command == "extract":
+        return extract_command(args.image, args.file, args.offset, args.length,
+                               args.out, args.disc)
+    if args.command == "demo":
+        return demo_command(args.out)
+    if args.command == "remaster":
+        try:
+            count = remaster_image(args.image, args.out)
+        except (OSError, MediaError) as error:
+            _diagnose(args.image, error)
+            return EXIT_IMAGE_FAILED
+        print("Rebuilt %s and verified %d files" % (args.out, count))
+        return EXIT_OK
+    if args.command == "edit-road":
+        if args.show == bool(args.out):
+            parser.error("edit-road uses --out only with --geojson, and requires it there")
+        selector = ShapeSelector(
+            args.target, args.parcel_offset, args.display_class, args.chain, args.link
+        )
+        try:
+            if args.show:
+                print(json.dumps(show_shape(args.first, args.second, selector), indent=2))
+            else:
+                volume, disc, count = edit_road(
+                    args.first, args.second, selector, args.geojson, args.out
+                )
+                print("Verified both edited discs in %s (%d changed map bytes, %s on disc %d)"
+                      % (args.out, count, volume, disc))
+        except (OSError, MediaError) as error:
+            _diagnose(args.first, error)
+            return EXIT_IMAGE_FAILED
+        return EXIT_OK
+    if args.command == ADD_BRANCH:
+        if args.show == bool(args.out):
+            parser.error("add-branch uses --out only with --geojson, and requires it there")
+        if args.show and args.preserve_layout:
+            parser.error("--preserve-layout applies only to add-branch --geojson")
+        parcel = ParcelSelector(*args.parcel, args.subslot)
+        anchor = tuple(args.junction)
+        try:
+            if args.show:
+                report = show_branch(args.first, args.second, parcel, anchor)
+            else:
+                report = add_branch(args.first, args.second, parcel, anchor, args.geojson, args.out,
+                                    preserve_layout=args.preserve_layout)
+        except (OSError, MediaError) as error:
+            _diagnose(args.first, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
+    parser.error("unknown command %r" % args.command)
+    return 2
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

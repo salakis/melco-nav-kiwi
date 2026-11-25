@@ -1,0 +1,39 @@
+# Bytecode and Python caches
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Local build and install artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+src/*.egg-info/
+.venv/
+venv/
+pip-wheel-metadata/
+
+# Local demo output and test scratch files
+demo-out/
+out/
+
+# Private inputs, research artifacts and guest captures
+/inputs/
+/scratch/
+/evidence/
+/captures/
+*.[iI][sS][oO]
+*.[iI][mM][gG]
+*.[mM][dD][fF]
+*.[kK][wW][iI]
+*.[mM][eE]3
+*.[nN][bB]0
+*.[bB][iI][nN]
+*.[pP][pP][mM]
+*.[pP][nN][gG]
+*.geojson
+*.log
+
+# Editor and platform files
+.DS_Store
+Thumbs.db
