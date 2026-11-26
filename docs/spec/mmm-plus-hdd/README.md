@@ -1,5 +1,8 @@
 # MMM+ HDD installation
 
+The [two-parcel display writer](display-map.md) uses an existing install
+pair to package a small authored road network.
+
 CU-P2006 uses install DVDs with compressed volumes under `MAP/`. The
 installed files form the guest's runtime map, so a byte of an installed
 file has to be assembled from the volumes of the set before it can be
@@ -77,6 +80,9 @@ directory ordering and optical filesystem metadata can change. See the
 [command and requirements](../../../README.md#rebuild-an-mmm-installation-disc).
 
 ## Map records
+
+The [installed routing check](routing.md) traces a stock CU-P2006 route
+from the installed region records to two indexed display parcels.
 
 The installed files hold the runtime map. The [simple parcel record
 page](parcels.md) describes the small main-map subset that the

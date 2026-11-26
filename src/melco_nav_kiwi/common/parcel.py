@@ -683,14 +683,23 @@ def encode_parcel(parcel: Parcel) -> bytes:
     return bytes(header) + bytes(road)
 
 
-def _encode_link(link: Link, start: int) -> bytes:
+def _encode_link(link: Link, start: int, *,
+                 node_words: dict[int, int] | None = None, shape_flags: int = 0,
+                 full_chain_header: bool = True, link_id: int | None = None) -> bytes:
+    header_bytes = CHAIN_HEADER_SIZE if full_chain_header else CHAIN_HEADER_SIZE - 2
+    if link_id is not None:
+        header_bytes += 6
     shape = bytearray()
     shape_offsets = []
     for node in link.nodes:
-        shape_offsets.append(start + CHAIN_HEADER_SIZE + len(shape))
+        shape_offsets.append(start + header_bytes + len(shape))
         shape += _encode_shape(node)
-    node_add_start = (start + CHAIN_HEADER_SIZE + len(shape)
+    if shape_flags:
+        struct.pack_into(">H", shape, 0, _u16(shape, 0) | shape_flags)
+    node_add_start = (start + header_bytes + len(shape)
                       + len(link.nodes) * NODE_RECORD_SIZE)
+    if node_add_start // 2 + len(link.nodes) - 1 > 0xFFFF:
+        raise RecordFormatError("the link's node offsets exceed the road frame address space")
     records = bytearray()
     for index, node in enumerate(link.nodes):
         field = (NODE_KIND_CODES[node.kind] & 0x3) << 30
@@ -701,6 +710,10 @@ def _encode_link(link: Link, start: int) -> bytes:
             field |= node_index & 0x1FF
         else:
             field |= UNLINKED_NODE_BITS
+        if node_words and index in node_words:
+            field = node_words[index]
+        if not full_chain_header and not (field & 0x20000000):
+            field |= 7 << 25
         records += struct.pack(
             ">IHH", field, 0,
             (node_add_start + index * NODE_ADD_RECORD_SIZE) // 2,
@@ -708,18 +721,25 @@ def _encode_link(link: Link, start: int) -> bytes:
         records += b"\x00\x00"
     additional = b"".join(struct.pack(">H", offset // 2)
                           for offset in shape_offsets)
-    size = CHAIN_HEADER_SIZE + len(shape) + len(records) + len(additional)
+    size = header_bytes + len(shape) + len(records) + len(additional)
     if size // 2 > 0x0FFF:
         raise RecordFormatError("a link chain does not fit its size field")
     header = struct.pack(
-        ">IHHHHHH",
-        (((size // 2) & 0xFFF) << 16) | CHAIN_HEADER_SW,
+        ">IHHHH",
+        (((size // 2) & 0xFFF) << 16) | header_bytes // 2,
         len(link.nodes) & MAX_NODES,
         len(shape) // 2,
         len(additional) // 2,
-        0, 0,
-        (link.road_type & 0xF) << 12,
+        0,
     )
+    if full_chain_header:
+        header += b"\0\0"
+    attr = (link.road_type & 0xF) << 12
+    if link_id is not None:
+        attr |= 0x0840
+    header += struct.pack(">H", attr)
+    if link_id is not None:
+        header += struct.pack(">IH", link_id, 0)
     return header + bytes(shape) + bytes(records) + additional
 
 

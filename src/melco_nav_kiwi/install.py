@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .common import DiscImage, LoaderCatalog, MediaFormatError, UnsupportedMedia
+from .common.parcel_index import INDEX_TARGET, ParcelEntry, ParcelIndex, ParcelSelector
 from .common.manifest import (
     MANIFEST_FILE,
     VOLUME_DIRECTORY,
@@ -194,6 +195,20 @@ def _disc_with(discs: Sequence[InstallDisc], volume: str,
             target.start_of(index) + volume_size, target.name,
         )
     )
+
+
+def read_parcel_slot(discs: Sequence[InstallDisc], manifest: InstallManifest,
+                     selector: ParcelSelector) -> Tuple[ParcelEntry, bytes]:
+    """Return the index entry and bytes of one installed level-zero slot."""
+    index = manifest.target(INDEX_TARGET)
+    data, _ = _read_target(discs, index, 0, index.size)
+    parcel_index = ParcelIndex(lambda offset, length: data[offset:offset + length],
+                               index.size)
+    entry = parcel_index.entry(selector)
+    target = manifest.target(entry.target)
+    _check_range(target, entry.target, entry.offset, entry.slot_size)
+    slot, _ = _read_target(discs, target, entry.offset, entry.slot_size)
+    return entry, slot
 
 
 def describe_install_read(report: Dict[str, object]) -> Optional[str]:

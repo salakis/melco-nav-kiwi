@@ -10,7 +10,7 @@ that the ISO directory entries for patched files share their UDF extents.
 
 from __future__ import annotations
 
-from typing import Callable, Dict
+from typing import Callable, Dict, Iterator
 
 from .errors import MediaFormatError
 from .udf import SECTOR_SIZE
@@ -68,15 +68,14 @@ def _directory_record(record: bytes) -> tuple[int, int, int]:
     return extent * SECTOR_SIZE, size, record[25]
 
 
-def _directories(read_at: Callable[[int, int], bytes], entry: tuple[int, int, int],
-                 encoding: str, wanted: set[str]) -> dict[str, tuple[int, int, int]]:
+def _records(read_at: Callable[[int, int], bytes], entry: tuple[int, int, int],
+             encoding: str) -> Iterator[tuple[str, int, bytes]]:
     offset, size, flags = entry
     if not flags & 2 or not 0 < size <= 8 << 20:
         raise MediaFormatError("invalid ISO directory extent")
     data = read_at(offset, size)
     if len(data) != size:
         raise MediaFormatError("truncated ISO directory")
-    result = {}
     position = 0
     while position < len(data):
         length = data[position]
@@ -88,7 +87,7 @@ def _directories(read_at: Callable[[int, int], bytes], entry: tuple[int, int, in
         if (end > size or length < 34 or 33 + record[32] > length
                 or position % SECTOR_SIZE + length > SECTOR_SIZE):
             raise MediaFormatError("truncated ISO directory record")
-        position = end
+        address, position = offset + position, end
         name = record[33:33 + record[32]]
         if name in (b"\0", b"\1"):
             continue
@@ -96,6 +95,13 @@ def _directories(read_at: Callable[[int, int], bytes], entry: tuple[int, int, in
             key = name.decode(encoding).split(";", 1)[0].upper()
         except UnicodeError as error:
             raise MediaFormatError("invalid ISO directory name") from error
+        yield key, address, record
+
+
+def _directories(read_at: Callable[[int, int], bytes], entry: tuple[int, int, int],
+                 encoding: str, wanted: set[str]) -> dict[str, tuple[int, int, int]]:
+    result = {}
+    for key, _, record in _records(read_at, entry, encoding):
         if key in wanted:
             if key in result:
                 raise MediaFormatError("ambiguous ISO file %s" % key)
@@ -105,12 +111,7 @@ def _directories(read_at: Callable[[int, int], bytes], entry: tuple[int, int, in
     return result
 
 
-def check_shared_extents(read_at: Callable[[int, int], bytes],
-                         files: dict[str, tuple[int, int]]) -> None:
-    """Check that each ISO 9660 and Joliet tree shares the given UDF spans."""
-    root_names = {name for name in files if "/" not in name}
-    map_names = {name[4:] for name in files if name.startswith("MAP/")}
-    primary = False
+def _roots(read_at: Callable[[int, int], bytes]) -> Iterator[tuple[str, tuple[int, int, int]]]:
     for sector in range(IDENTIFIER_SECTOR, LAST_IDENTIFIER_SECTOR):
         descriptor = read_at(sector * SECTOR_SIZE, SECTOR_SIZE)
         if len(descriptor) != SECTOR_SIZE or descriptor[1:6] != STANDARD_IDENTIFIER:
@@ -119,7 +120,6 @@ def check_shared_extents(read_at: Callable[[int, int], bytes],
         if kind == DESCRIPTOR_TERMINATOR:
             break
         if kind == DESCRIPTOR_PRIMARY:
-            primary = True
             encoding = "ascii"
         elif kind == DESCRIPTOR_SUPPLEMENTARY and descriptor[88:91] in JOLIET_ESCAPES:
             encoding = "utf-16-be"
@@ -127,7 +127,41 @@ def check_shared_extents(read_at: Callable[[int, int], bytes],
             continue
         if descriptor[128:132] != b"\x00\x08\x08\x00":
             raise MediaFormatError("unsupported ISO logical block size")
-        root = _directory_record(descriptor[156:190])
+        yield encoding, _directory_record(descriptor[156:190])
+
+
+def shared_root_records(read_at: Callable[[int, int], bytes], files: dict[str, tuple[int, int]]
+                        ) -> dict[str, list[tuple[int, bytes]]]:
+    """Find updateable root file records in both views of a runtime DVD."""
+    result = {name: [] for name in files}
+    roots = dict(_roots(read_at))
+    if roots.keys() != {"ascii", "utf-16-be"}:
+        raise MediaFormatError("runtime DVD authoring requires ISO 9660 and Joliet roots")
+    for encoding, root in roots.items():
+        if root[0] + root[1] > 1 << 32:
+            raise MediaFormatError("runtime DVD directory lies beyond the CU-P28 address limit")
+        seen = set()
+        for key, offset, raw in _records(read_at, root, encoding):
+            if key not in files:
+                continue
+            physical, size, flags = _directory_record(raw)
+            if key in seen or flags & 2 or files[key] != (physical, size):
+                raise MediaFormatError(f"ISO bridge and UDF use different storage for {key}")
+            seen.add(key)
+            result[key].append((offset, raw))
+        if seen != files.keys():
+            raise MediaFormatError("runtime DVD bridge lacks a root map file")
+    return result
+
+
+def check_shared_extents(read_at: Callable[[int, int], bytes],
+                         files: dict[str, tuple[int, int]]) -> None:
+    """Check that each ISO 9660 and Joliet tree shares the given UDF spans."""
+    root_names = {name for name in files if "/" not in name}
+    map_names = {name[4:] for name in files if name.startswith("MAP/")}
+    primary = False
+    for encoding, root in _roots(read_at):
+        primary |= encoding == "ascii"
         entries = _directories(read_at, root, encoding, root_names | ({"MAP"} if map_names else set()))
         found = {name: entries[name] for name in root_names}
         if map_names:

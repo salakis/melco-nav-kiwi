@@ -9,6 +9,8 @@ The current samples come from Volvo RTI MMM and MMM+.
 | [Common KIWI structures](common/README.md) | Disc bridge, binary fields, `ALLDATA` and `LOADING.KWI` |
 | [MMM runtime DVD](mmm-dvd/README.md) | Logical files on optical media, including [NA VNS](mmm-dvd/na-vns.md) |
 | [MMM+ HDD installation](mmm-plus-hdd/README.md) | Compressed install volumes, HDD file assembly and the [simple parcel records](mmm-plus-hdd/parcels.md) used by the demo |
+| [Record inventory](inventory.md) | Coverage and open questions by record family and profile |
+| [Routing records and display links](common/routing.md) | Region management, nodes, directed links, cost records and the display-seam join |
 
 Both profiles appear on UDF 1.02 / ISO 9660 media that declare
 `KIWI01-22-00`. Identify the profile from the disc's directory layout

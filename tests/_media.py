@@ -418,7 +418,7 @@ def build_image(path: str, *, volume_id: str = "KIWI-SYNTHETIC",
                 directories: Mapping[str, Mapping[str, bytes]] | None = None,
                 extents: Mapping[str, Sequence[int]] | None = None,
                 joliet: bool = True, extended_entries: bool = False,
-                partial_allocation: bool = False) -> str:
+                partial_allocation: bool = False, contiguous_extents: bool = False) -> str:
     """Write one synthetic bridge image and return its path.
 
     ``extents`` maps a root file name to the byte lengths of its
@@ -472,7 +472,7 @@ def build_image(path: str, *, volume_id: str = "KIWI-SYNTHETIC",
                 raise ValueError("extent lengths do not add up to the file length")
         item.extents = []
         for index, length in enumerate(chunks):
-            if index:
+            if index and not contiguous_extents:
                 take()  # an unused block keeps the extents non-contiguous
             block = take(_blocks_for(length))
             item.extents.append((length, block))

@@ -21,13 +21,18 @@ from typing import Dict, List, Optional, Sequence
 
 from . import __version__
 from .branch_edit import COMMAND as ADD_BRANCH, add_branch, show_branch
+from .connector_edit import COMMAND as ADD_CONNECTOR, add_route_connector
 from .common import MediaError
+from .common.parcel_index import ParcelSelector
 from .demo import format_demo, run_demo
+from .display_map import COMMAND as BUILD_DISPLAY_MAP, build_display_map
+from .dvd_display import COMMAND as BUILD_DISPLAY_DVD, build_display_dvd
 from .edit import MAP_TARGETS, ShapeSelector, edit_road, show_shape
+from .export import export_roads
 from .extract import extract_range, format_extract
 from .inspect import format_report, inspect_image
-from .mmm_plus_index import ParcelSelector
 from .remaster import remaster_image
+from .route_validate import COMMAND as VALIDATE_ROUTE_REGION, validate_route_region
 
 EXIT_OK = 0
 EXIT_IMAGE_FAILED = 1
@@ -99,6 +104,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    export = commands.add_parser(
+        "export-roads", help="write indexed roads to GeoJSON on stdout",
+    )
+    export.add_argument("image", metavar="IMAGE")
+    export.add_argument("--disc", metavar="IMAGE", action="append", default=[],
+                        help="the other image of a two-disc MMM+ installation set")
+    selection = export.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--parcel", nargs=3, type=int, metavar=("SET", "BLOCK", "SLOT"),
+                           help="zero-based indices from PAR_MNG.ME")
+    selection.add_argument("--bbox", nargs=4, type=float, metavar=("WEST", "SOUTH", "EAST", "NORTH"),
+                           help="geographic bounds in decimal degrees")
+    export.add_argument("--subslot", type=int, help="zero-based slot in a four-way split parcel")
+
     remaster = commands.add_parser(
         "remaster", help="rebuild and verify one MMM+ installation ISO",
     )
@@ -141,6 +159,63 @@ def build_parser() -> argparse.ArgumentParser:
     branch.add_argument("--out", metavar="DIR", help="new directory for the two authored ISOs")
     branch.add_argument("--preserve-layout", action="store_true",
                         help="copy optical extents in place when the updated files fit")
+
+    connector = commands.add_parser(
+        ADD_CONNECTOR,
+        help="add one routed connector between two stock MMM+ road nodes",
+    )
+    connector.add_argument("first", metavar="IMAGE")
+    connector.add_argument("second", metavar="IMAGE")
+    connector.add_argument("--region", nargs=2, type=int, required=True,
+                           metavar=("LEVEL", "ORDINAL"), help="route region to extend")
+    connector.add_argument("--parcel", nargs=3, type=int, required=True,
+                           metavar=("SET", "BLOCK", "SLOT"),
+                           help="zero-based indices from PAR_MNG.ME")
+    connector.add_argument("--subslot", type=int, help="zero-based slot in a split parcel")
+    connector.add_argument("--geojson", metavar="FILE", required=True,
+                           help="one connector LineString with from_node and to_node")
+    connector.add_argument("--out", metavar="DIR", required=True,
+                           help="new directory for the two edited ISOs")
+    connector.add_argument("--display-class", type=int,
+                           help="zero-based display class; defaults to the source anchor's class")
+    connector.add_argument("--tolerance", type=float, default=25.0,
+                           metavar="METRES", help="maximum snap error for the two nodes")
+    connector.add_argument("--template-cost", type=int, metavar="ORDINAL",
+                           help="cost record whose encodings the connector copies")
+    connector.add_argument("--preserve-layout", action="store_true",
+                           help="copy optical extents in place when the updated files fit")
+
+    build = commands.add_parser(
+        BUILD_DISPLAY_MAP, help="author two adjacent MMM+ display parcels from GeoJSON",
+    )
+    build.add_argument("first", metavar="IMAGE")
+    build.add_argument("second", metavar="IMAGE")
+    build.add_argument("--geojson", metavar="FILE", required=True,
+                       help="road FeatureCollection with explicit endpoint IDs")
+    build.add_argument("--out", metavar="DIR", required=True,
+                       help="new directory for the two authored ISOs")
+    build.add_argument("--preserve-layout", action="store_true",
+                       help="copy optical extents in place when the updated files fit")
+
+    dvd = commands.add_parser(
+        BUILD_DISPLAY_DVD, help="author two adjacent display parcels on an MMM runtime DVD",
+    )
+    dvd.add_argument("image", metavar="IMAGE")
+    dvd.add_argument("--geojson", metavar="FILE", required=True,
+                     help="road FeatureCollection with explicit endpoint IDs")
+    dvd.add_argument("--out", metavar="ISO", required=True, help="new runtime DVD image path")
+
+    route = commands.add_parser(VALIDATE_ROUTE_REGION,
+                                help="check an MMM+ route region and its boundary references")
+    route.add_argument("first", metavar="IMAGE")
+    route.add_argument("second", metavar="IMAGE")
+    route.add_argument("--region", type=int, nargs=2, required=True, metavar=("LEVEL", "ORDINAL"))
+    route.add_argument("--candidate", metavar="FILE", help="check a raw replacement frame in memory")
+    route.add_argument("--parcel", nargs=3, type=int, metavar=("SET", "BLOCK", "SLOT"),
+                       help="also join this parcel's display chains to the region")
+    route.add_argument("--subslot", type=int, help="zero-based slot in a split parcel")
+    route.add_argument("--display-tolerance", type=float, default=30.0, metavar="METRES",
+                       help="maximum distance between a chain end and its route node")
 
     demo = commands.add_parser(
         "demo",
@@ -231,6 +306,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command == "extract":
         return extract_command(args.image, args.file, args.offset, args.length,
                                args.out, args.disc)
+    if args.command == "export-roads":
+        if args.subslot is not None and args.parcel is None:
+            parser.error("export-roads --subslot requires --parcel")
+        try:
+            selector = ParcelSelector(*args.parcel, args.subslot) if args.parcel else None
+            bbox = tuple(args.bbox) if args.bbox else None
+            result = export_roads(args.image, selector, args.disc, bbox=bbox)
+        except (OSError, MediaError) as error:
+            _diagnose(args.image, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(result, indent=2))
+        return EXIT_OK
     if args.command == "demo":
         return demo_command(args.out)
     if args.command == "remaster":
@@ -278,6 +365,48 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return EXIT_IMAGE_FAILED
         print(json.dumps(report, indent=2))
         return EXIT_OK
+    if args.command == ADD_CONNECTOR:
+        selector = ParcelSelector(*args.parcel, args.subslot)
+        try:
+            report = add_route_connector(
+                args.first, args.second, args.geojson, args.out, selector=selector,
+                region=tuple(args.region), display_class=args.display_class,
+                tolerance=args.tolerance, template_ordinal=args.template_cost,
+                preserve_layout=args.preserve_layout,
+            )
+        except (OSError, MediaError) as error:
+            _diagnose(args.first, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
+    if args.command == BUILD_DISPLAY_MAP:
+        try:
+            report = build_display_map(args.first, args.second, args.geojson, args.out,
+                                       preserve_layout=args.preserve_layout)
+        except (OSError, MediaError) as error:
+            _diagnose(args.first, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
+    if args.command == BUILD_DISPLAY_DVD:
+        try:
+            report = build_display_dvd(args.image, args.geojson, args.out)
+        except (OSError, MediaError) as error:
+            _diagnose(args.image, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
+    if args.command == VALIDATE_ROUTE_REGION:
+        try:
+            selector = ParcelSelector(*args.parcel, args.subslot) if args.parcel else None
+            report = validate_route_region(
+                args.first, args.second, tuple(args.region), args.candidate,
+                selector=selector, display_tolerance=args.display_tolerance)
+        except (OSError, MediaError) as error:
+            _diagnose(args.first, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_IMAGE_FAILED if report["issues"] else EXIT_OK
     parser.error("unknown command %r" % args.command)
     return 2
 

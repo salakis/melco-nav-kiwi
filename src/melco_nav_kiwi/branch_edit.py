@@ -19,12 +19,12 @@ from .common.manifest import (
     MANIFEST_FILE, VOLUME_DIRECTORY, InstallManifest, TargetRecord, VolumeRecord,
     inflate_volume, parse_manifest, volume_layout, word_sum,
 )
+from .common.parcel_index import INDEX_TARGET, ParcelEntry, ParcelSelector, locate_parcel
 from .edit import _apply, _copy_image, _pack_volume, _patches
 from .install import InstallDisc, _read_target, open_install_pair
 from .mmm_plus_branch import (
     NodeAddress, append_branch, inspect_branch_parcel, relocate_parcel_record,
 )
-from .mmm_plus_index import INDEX_TARGET, ParcelEntry, ParcelSelector, locate_parcel
 from .remaster import remaster_image
 
 COMMAND = "add-branch"
@@ -35,6 +35,8 @@ def _select(discs: list[InstallDisc], manifest: InstallManifest,
     index = manifest.target(INDEX_TARGET)
     data, _ = _read_target(discs, index, 0, index.size)
     entry = locate_parcel(data, selector)
+    if entry.level_stride != 114:
+        raise UnsupportedRecord("add-branch requires the 114-byte index level layout")
     target = manifest.target(entry.target)
     if entry.offset + entry.slot_size > target.size:
         raise RecordFormatError("the indexed parcel slot exceeds the installed map file")

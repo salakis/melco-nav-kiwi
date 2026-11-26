@@ -9,9 +9,12 @@ string.
 
 from __future__ import annotations
 
+import struct
 from typing import Mapping, Sequence, Tuple
 
 import _media
+
+from melco_nav_kiwi.common.parcel import Link, LinkNode, Parcel, Pid, encode_parcel
 
 DVD_FORMAT = "FORMAT VERSION KIWI01-22-00"
 DVD_DATA_VERSION = "DATA VERSION 11/02/03/04"
@@ -35,7 +38,9 @@ def dvd_image(path: str, *, modules: Sequence[Tuple[str, str]] = DVD_MODULE,
               detailed_files: Sequence[str] = ("0.1",),
               include_index: bool = True, volume_id: str = "KIWI-DVD-1",
               extents: Mapping[str, Sequence[int]] | None = None,
-              partial_allocation: bool = False) -> str:
+              partial_allocation: bool = False,
+              contiguous_extents: bool = False,
+              overrides: Mapping[str, bytes] | None = None) -> str:
     """Write generated MMM runtime DVD media."""
     files = {
         "ALLDATA.KWI": _media.alldata_catalog(
@@ -55,13 +60,94 @@ def dvd_image(path: str, *, modules: Sequence[Tuple[str, str]] = DVD_MODULE,
             format_text, "DATA VERSION 12/03/04/05", title + "_ME3",
             [("PARCEL.KWI", 3500)],
         )
+    files.update(overrides or {})
     directories = {}
     if include_index:
         directories["IDX"] = {"INDEXDAT.KWI": b"index" * 100}
     return _media.build_image(
         path, volume_id=volume_id, files=files, directories=directories,
         extents=extents or {}, partial_allocation=partial_allocation,
+        contiguous_extents=contiguous_extents,
     )
+
+
+def parcel_index(slot_size, *, split=True, level_stride=114, target="0.2", offset=0):
+    """Generate a named level-zero entry for one logical parcel slot."""
+    sets = 30 + level_stride
+    table = sets + 10
+    header = table + 6
+    info = (header + 31) // 32 * 32
+    data = bytearray(info + 5 * 32)
+    struct.pack_into(">H", data, 0, header // 2)
+    struct.pack_into(">HH", data, 26, 1, 1)
+    struct.pack_into(">H", data, 30 + 36, sets // 2)
+    struct.pack_into(">HII", data, sets, 0, table // 2, 3)
+    struct.pack_into(">IH", data, table, info // 32, 5)
+    struct.pack_into(">HH", data, info, 0x0064, 14)
+    at = info + 4
+    if split:
+        struct.pack_into(">I", data, at + 2, 16)
+        struct.pack_into(">HH", data, info + 32, 0x0164, 14)
+        at = info + 36
+    dsa = (offset // 2048) << 8 | (offset % 2048) // 32
+    struct.pack_into(">IH", data, at + 2, dsa, slot_size // 32)
+    data[at + 8:at + 12] = target.encode("ascii") + b"\0"
+    struct.pack_into(">H", data, at + 20, slot_size // 32)
+    return data
+
+
+def road_frame(lon, start, end, *, layout=0xC000, direction=None, boundary_at=1, display_class=0):
+    # Write the ordinary form first, then add seam bits and special grid
+    # coordinates that the small canonical demo writer does not accept.
+    link = Link((LinkNode(100, 100, "start"), LinkNode(101, 100, "end")))
+    classes = ((),) * display_class + ((link,),)
+    data = bytearray(encode_parcel(Parcel(corner_lon=Pid.from_degrees(lon),
+                                        display_classes=classes, split_merge_id=layout)))
+    road = struct.unpack_from(">H", data)[0] * 2
+    chain = road + struct.unpack_from(">H", data, road + 8 + 4 * display_class)[0] * 2 + 2
+    for i, (x, y) in enumerate((start, end)):
+        struct.pack_into(">HH", data, chain + 18 + 6 * i, x, y)
+    if direction is not None:
+        destination_node = 1 - boundary_at
+        flags = (boundary_at + 1) << 30 | 1 << 29 | direction << 25
+        reference = (display_class << 21) | destination_node
+        struct.pack_into(">I", data, chain + 28 + 10 * boundary_at, flags | reference)
+    return bytes(data) + bytes(-len(data) % 32)
+
+
+def area_index(slots, frame_size, target, *, level_stride=114):
+    """Fill the generated index with ordinary, null and split rows."""
+    data = parcel_index(frame_size, split=False, target=target, level_stride=level_stride)
+    sets = 30 + level_stride
+    info = (sets + 16 + 31) // 32 * 32
+    split_start = info + 4 + 28 * len(slots)
+    size = (split_start - info + 4 + 28 * 4 + 31) // 32
+    data.extend(bytes(info + 32 * size - len(data)))
+    struct.pack_into(">H", data, sets + 10 + 4, size)
+    data[30 + 29] = len(slots) - 1
+    data[30 + 30:30 + 32] = b"\x01\x01"
+    for at, ticks in ((8, 600), (11, 0), (14, 0), (17, 1200 * len(slots))):
+        data[at:at + 3] = ticks.to_bytes(3, "big")
+
+    def row(at, offset):
+        if offset is None:
+            struct.pack_into(">IH", data, at + 2, 0xFFFFFFFF, 0)
+            return
+        dsa = (offset // 2048) << 8 | (offset % 2048) // 32
+        struct.pack_into(">IH", data, at + 2, dsa, frame_size // 32)
+        data[at + 8:at + 12] = target.encode() + b"\0"
+        struct.pack_into(">H", data, at + 20, frame_size // 32)
+
+    for i, slot in enumerate(slots):
+        at = info + 4 + 28 * i
+        if isinstance(slot, tuple):
+            struct.pack_into(">IH", data, at + 2, (split_start - info) // 2, 0)
+            struct.pack_into(">HH", data, split_start, 0x0164, 14)
+            for j, offset in enumerate(slot):
+                row(split_start + 4 + 28 * j, offset)
+        else:
+            row(at, slot)
+    return data
 
 
 def hdd_image(path: str, *, modules: Sequence[Tuple[str, str]] = HDD_MODULE,

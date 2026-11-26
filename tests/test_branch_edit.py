@@ -5,7 +5,6 @@ from io import StringIO
 import json
 from pathlib import Path
 import shutil
-import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +12,7 @@ import zlib
 
 import _fixtures
 import _media
+from _fixtures import parcel_index as make_index
 
 from melco_nav_kiwi import cli
 from melco_nav_kiwi.branch_edit import add_branch, show_branch
@@ -22,27 +22,8 @@ from melco_nav_kiwi.common.manifest import parse_manifest
 from melco_nav_kiwi.common.parcel import decode_parcel, encode_parcel, junction_rings
 from melco_nav_kiwi.demo import t_junction_parcel
 from melco_nav_kiwi.extract import extract_range
-from melco_nav_kiwi.mmm_plus_index import ParcelSelector, locate_parcel
+from melco_nav_kiwi.common.parcel_index import ParcelSelector, locate_parcel
 from melco_nav_kiwi.remaster import HDIUTIL
-
-
-def make_index(slot_size, *, split=True):
-    data = bytearray(320)
-    struct.pack_into(">H", data, 0, 80)
-    struct.pack_into(">HH", data, 26, 1, 1)
-    struct.pack_into(">H", data, 30 + 36, 72)
-    struct.pack_into(">HII", data, 144, 0, 77, 3)
-    struct.pack_into(">IH", data, 154, 5, 5)
-    struct.pack_into(">HH", data, 160, 0x0064, 14)
-    at = 164
-    if split:
-        struct.pack_into(">I", data, at + 2, 16)
-        struct.pack_into(">HH", data, 192, 0x0164, 14)
-        at = 196
-    data[at + 8:at + 12] = b"0.2\0"
-    struct.pack_into(">H", data, at + 6, slot_size // 32)
-    struct.pack_into(">H", data, at + 20, slot_size // 32)
-    return data
 
 
 class BranchCommandTest(unittest.TestCase):

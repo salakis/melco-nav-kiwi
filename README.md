@@ -148,6 +148,87 @@ source image is refused before anything is opened — the same path, a
 relative spelling of it, a symbolic link or a hard link — so a mistyped
 `--out` cannot replace a disc image with the bytes it was read from.
 
+## Export roads
+
+`export-roads` reads level-zero slots through `PAR_MNG.ME` and prints a
+GeoJSON `FeatureCollection`. Use `--bbox` with decimal degrees in west,
+south, east, north order. To select one indexed parcel directly, give
+the zero-based set, block and slot with `--parcel` and add `--subslot`
+for a four-way split. An MMM runtime DVD is one image. For MMM+, supply
+both discs of the set.
+
+```sh
+melco-nav-kiwi export-roads disc1.iso --disc disc2.iso \
+  --bbox "$WEST" "$SOUTH" "$EAST" "$NORTH"
+melco-nav-kiwi export-roads runtime.iso --parcel "$SET" "$BLOCK" "$SLOT"
+```
+
+An area may span up to 64 level-zero cells. The command returns whole
+links that touch the box, preserving their source IDs and joining
+verified boundary nodes. An empty area returns an empty collection.
+The `kiwi` member reports source slots and coverage counts.
+See the [area selection and seam rules](docs/spec/common/README.md#bounding-box-road-export)
+and the [spec inventory](docs/spec/inventory.md) for the tested layouts.
+
+## Validate a route region
+
+```sh
+melco-nav-kiwi validate-route-region disc1.iso disc2.iso --region LEVEL ORDINAL
+melco-nav-kiwi validate-route-region disc1.iso disc2.iso --region LEVEL ORDINAL \
+  --candidate replacement.kwi
+melco-nav-kiwi validate-route-region disc1.iso disc2.iso --region LEVEL ORDINAL \
+  --parcel SET BLOCK SLOT
+```
+
+The read-only MMM+ check reports local references, incoming and
+outgoing crossings among neighboring regions, and explicit ancestor
+link mappings. An optional raw replacement is checked in memory
+against the retained stock regions. `--parcel` additionally joins that
+parcel's display chains to the region: the direction code of each
+chain must agree with the access bits of every cost record its link-ID
+span covers, and a chain that carries exactly one record must start
+and end on that record's route nodes. See the
+[validation scope](docs/spec/mmm-plus-hdd/routing.md#read-only-validation).
+
+## Build a two-parcel MMM+ display map
+
+```sh
+melco-nav-kiwi build-display-map disc1.iso disc2.iso \
+  --geojson roads.geojson --out authored
+```
+
+Supply a `FeatureCollection` of `LineString` roads with `from_node` and
+`to_node` strings in their properties. Use the same ID at connected
+endpoints. Split a road at the parcel edge and give both halves the
+same edge-node ID. The command locates the two parcels from the input
+coordinates, replaces their detailed map frames, and verifies the
+geometry and node graph through `export-roads` before publishing both
+ISOs. Add `--preserve-layout` to reuse existing optical extents when
+the changed files fit.
+
+The command uses an existing install pair as a template. It authors
+two detailed display parcels. The template supplies the coarse map and
+the other install targets. See the [input and encoding rules](docs/spec/mmm-plus-hdd/display-map.md).
+
+## Build a two-parcel MMM runtime DVD
+
+```sh
+melco-nav-kiwi build-display-dvd runtime.iso \
+  --geojson roads.geojson --out authored.iso
+```
+
+This command accepts the same GeoJSON geometry and endpoint IDs. It uses
+the tested 142-byte runtime index layout and supports road types 3, 4 and
+6. It relocates two adjacent detailed parcels to the end of their map
+files, grows the logical files into verified final-sector padding, and
+updates the UDF, ISO 9660 and Joliet lengths. The source disc stays
+read-only. The generated roads and seam are checked by bbox export before
+the output is published.
+
+The authored DVD cold-booted and displayed both parcels on CU-P28 at
+1/16 mile. The template supplies the coarse map and route data. See the
+[DVD layout and guest check](docs/spec/mmm-dvd/na-vns.md#two-parcel-display-authoring).
+
 ## Rebuild an MMM+ installation disc
 
 ```
@@ -235,6 +316,35 @@ on APFS and checks that the original filesystem catalogs agree on the
 locations of the edited files. It reports an error when an edit would
 require a larger extent. Either workflow keeps the input images read-only.
 See the [parcel and index layouts](docs/spec/mmm-plus-hdd/parcels.md#locate-a-named-level-zero-parcel).
+
+## Add one routed connector
+
+`add-route-connector` is experimental. It writes one short road between
+two existing interior route nodes of a single level-1 region and adds
+its display chain to the given parcel. Select route nodes by their
+ordinals in the region. The GeoJSON line's two ends must lie within
+`--tolerance` metres of them.
+
+```sh
+melco-nav-kiwi add-route-connector disc1.iso disc2.iso \
+  --region "$LEVEL" "$ORDINAL" --parcel "$SET" "$BLOCK" "$SLOT" \
+  --geojson connector.geojson --out edited
+```
+
+The command appends one directed row, one cost record and one display
+chain. Stock node, link-slot and cost ordinals stay in place, and the
+region keeps its allocation. The new link ID is one number above the
+highest qualified ID of the region and the parcel. The parcel grows.
+The command appends the enlarged slot and moves the named management record
+to it. Both discs are reopened and compared with the planned edit before
+they are written to the new directory. `--template-cost` selects the
+stock cost record whose encodings are copied, `--display-class` the
+class that receives the chain and `--preserve-layout` the in-place
+mastering path. See the [record layout](docs/spec/common/routing.md#appending-one-routed-connector).
+
+The rebuilt pair passed a fresh CU-P2006 install and cold boot. The
+stock boundary route matched its control run. The connector test
+stalled during destination selection and guidance calculation.
 
 ## Tests
 
