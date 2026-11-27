@@ -32,7 +32,10 @@ from .export import export_roads
 from .extract import extract_range, format_extract
 from .inspect import format_report, inspect_image
 from .remaster import remaster_image
+from .route_readback import read_route_frame, walk as read_walk
 from .route_validate import COMMAND as VALIDATE_ROUTE_REGION, validate_route_region
+
+READ_ROUTE_FRAME = "read-route-frame"
 
 EXIT_OK = 0
 EXIT_IMAGE_FAILED = 1
@@ -203,7 +206,23 @@ def build_parser() -> argparse.ArgumentParser:
     dvd.add_argument("image", metavar="IMAGE")
     dvd.add_argument("--geojson", metavar="FILE", required=True,
                      help="road FeatureCollection with explicit endpoint IDs")
-    dvd.add_argument("--out", metavar="ISO", required=True, help="new runtime DVD image path")
+    dvd.add_argument("--out", metavar="ISO",
+                     help="new runtime DVD image path; required unless --dry-run is given")
+    dvd.add_argument("--allocate-sectors", action="store_true",
+                     help=("grow a map file past its last allocated sector when the authored "
+                           "payload no longer fits the final sector padding"))
+    dvd.add_argument("--dry-run", action="store_true",
+                     help="compute and print the build report without writing an image")
+
+    readback = commands.add_parser(
+        READ_ROUTE_FRAME,
+        help="read the route half of a finished runtime DVD without its builder")
+    readback.add_argument("image", metavar="IMAGE")
+    readback.add_argument("--region", type=int, nargs=2, metavar=("LEVEL", "ORDINAL"),
+                          help=("the route region to read; without it the level-1 row that "
+                                "encloses every other one must be unique"))
+    readback.add_argument("--walk", nargs=2, type=int, metavar=("FROM", "TO"),
+                          help="also report the cheapest directed walk between two node ordinals")
 
     route = commands.add_parser(VALIDATE_ROUTE_REGION,
                                 help="check an MMM+ route region and its boundary references")
@@ -389,8 +408,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(report, indent=2))
         return EXIT_OK
     if args.command == BUILD_DISPLAY_DVD:
+        if not args.dry_run and not args.out:
+            parser.error("build-display-dvd needs --out unless --dry-run is given")
         try:
-            report = build_display_dvd(args.image, args.geojson, args.out)
+            report = build_display_dvd(
+                args.image, args.geojson, args.out,
+                allocate_sectors=args.allocate_sectors, dry_run=args.dry_run,
+            )
+        except (OSError, MediaError) as error:
+            _diagnose(args.image, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
+    if args.command == READ_ROUTE_FRAME:
+        try:
+            key, frame = read_route_frame(
+                args.image, None if args.region is None else tuple(args.region))
+            report = {
+                "region": list(key), "nodes": len(frame.nodes),
+                "directed_rows": len(frame.links), "cost_records": len(frame.costs),
+            }
+            if args.walk is not None:
+                report["walk"] = read_walk(frame, args.walk[0], args.walk[1])
         except (OSError, MediaError) as error:
             _diagnose(args.image, error)
             return EXIT_IMAGE_FAILED

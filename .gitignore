@@ -22,6 +22,7 @@ out/
 /scratch/
 /evidence/
 /captures/
+/.workflow/
 *.[iI][sS][oO]
 *.[iI][mM][gG]
 *.[mM][dD][fF]

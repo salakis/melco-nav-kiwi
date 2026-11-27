@@ -152,6 +152,11 @@ def road_features(data: bytes, parcel_id: str, *, full_chain_header: bool,
                 nodes.update(_read_nodes(data, offsets, shape_end, (cls, chain), counts, axis, bounds))
             else:
                 counts["unsupported_nodes"] += len(offsets)
+            attr_at = start + (14 if full_chain_header else 12)
+            attr, = struct.unpack_from(">H", data, attr_at)
+            number = difference = None
+            if attr & 0x0800 and offsets and attr_at + 8 <= offsets[0]:
+                number, difference = struct.unpack_from(">IH", data, attr_at + 2)
             for link, (record, following) in enumerate(zip(offsets, offsets[1:])):
                 try:
                     shape = LocatedShape(grid, record, following)
@@ -177,6 +182,10 @@ def road_features(data: bytes, parcel_id: str, *, full_chain_header: bool,
                         "display_class": cls, "chain": chain, "link": link,
                         "road_type": road_type,
                         "shape_flags": struct.unpack_from(">H", data, record)[0] >> 10,
+                        "link_id": number,
+                        "link_difference": difference,
+                        "route_target": bool(attr & 0x0080),
+                        "route_correspondence": bool(attr & 0x0010),
                     },
                 })
                 endpoints.append(((cls, chain, link), (cls, chain, link + 1)))

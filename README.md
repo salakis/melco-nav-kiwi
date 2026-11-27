@@ -29,8 +29,9 @@ writes media; the emulator boots it. Install it separately.
 
 ## Install
 
-The package needs Python 3.9 or newer, uses only the standard library and
-was developed and tested with Python 3.9.6 and 3.15.2.
+The package needs Python 3.9 or newer, needs no third-party Python package
+and was developed and tested with Python 3.9.6 and 3.15.2. The rebuild,
+branch and connector commands also call the macOS `hdiutil` tool.
 
 ```
 python3 -m pip install .
@@ -56,16 +57,16 @@ headers, and reports:
 - the media profile and the loader targets named by `LOADING.KWI`;
 - the filesystem: UDF revision, sector size, partition location and the
   ISO 9660, Joliet and UDF volume labels;
-- the root file and directory names;
+- the root file and directory counts, and their names under `--json`;
 - the catalogs: format identifier, data version, title and managed file
   names, with both `ALLDATA.KWI` and `ALLDATA.ME3` when both are present;
 - the install disc ordinal from `DKLABEL.DAT` on MMM+ installation media.
 
 Extensions, volume labels, titles, data versions and firmware versions are
 reported but never used to choose a profile. The profile comes from the
-root file layout together with the module families in `LOADING.KWI`, so a
-file name carries no weight. Inspection never reads map data, parcel
-contents or install volumes.
+root file layout together with the module families in `LOADING.KWI`, so
+the image's own file name carries no weight. Inspection reads filesystem
+and loader metadata.
 
 One bad image does not stop the rest: the command prints a diagnostic,
 continues with the remaining images and exits nonzero. `--json` writes one
@@ -218,16 +219,41 @@ melco-nav-kiwi build-display-dvd runtime.iso \
 ```
 
 This command accepts the same GeoJSON geometry and endpoint IDs. It uses
-the tested 142-byte runtime index layout and supports road types 3, 4 and
-6. It relocates two adjacent detailed parcels to the end of their map
-files, grows the logical files into verified final-sector padding, and
-updates the UDF, ISO 9660 and Joliet lengths. The source disc stays
-read-only. The generated roads and seam are checked by bbox export before
-the output is published.
+the tested 142-byte runtime index layout and accepts road types 2 to 9;
+types 3, 4 and 6 were exercised on CU-P28. It relocates two adjacent
+detailed parcels to the end of their map files, grows the logical files
+into verified final-sector padding, and updates the UDF, ISO 9660 and
+Joliet lengths. The source disc stays read-only. The generated roads and
+seam are checked by bbox export before the output is published.
+
+Add `--allocate-sectors` when the payload does not fit that padding. The
+writer then places it at the first sector boundary at or after the file
+end, moves the files that own the sectors it needs to a new tail behind the
+image, and grows the partition, the image, the logical volume integrity
+descriptor and the backup anchor with them. It refuses anything it cannot
+prove: a non-contiguous or non-leaf owner, a record it finds twice, an
+address or a length that does not fit its field, or an allocation that
+would overlap. Add `--dry-run` to print the report without writing an
+image; it lists the payload offsets, the old and new extents, the freed and
+remaining free ranges, the volume growth, every metadata field and the
+ordered patch list with the SHA-256 of the bytes each patch replaces. The
+source is never modified.
 
 The authored DVD cold-booted and displayed both parcels on CU-P28 at
 1/16 mile. The template supplies the coarse map and route data. See the
 [DVD layout and guest check](docs/spec/mmm-dvd/na-vns.md#two-parcel-display-authoring).
+
+## Read a DVD route frame
+
+```sh
+melco-nav-kiwi read-route-frame runtime.iso --region 1 ORDINAL --walk START END
+```
+
+The command reads the named level-1 frame and reports its node, directed
+row and cost counts. The optional walk uses stored lengths and direction
+bits within the selected region. Regulations and hierarchy are outside
+this walk's scope. Generated DVD routing remains unverified on CU-P28.
+See the [route frame layout](docs/spec/mmm-dvd/route-frame.md).
 
 ## Rebuild an MMM+ installation disc
 
@@ -304,7 +330,7 @@ an eight-position GeoJSON `LineString` lying inside the parcel. Its
 anchor must be an existing closed junction with at least three arms.
 The edit adds one display-only dead-end road and writes `disc1.iso`
 and `disc2.iso` to a new directory after readback of both discs.
-The selected parcel's logical file must end on a 32-byte boundary,
+The selected parcel's slot must be a whole number of 32-byte blocks,
 and its enlarged final install volume must fit within the largest
 inflated volume size already present in the supplied set.
 
@@ -366,7 +392,8 @@ available. No disc image is needed.
 
 Set `MELCO_NAV_KIWI_IMAGES` to a list of local image paths separated by the
 platform path separator to add read-only checks against privately supplied
-discs. Those checks skip when the variable is empty.
+discs, including the runtime-DVD frame checks. Those checks skip when the
+variable is empty.
 
 ## Scope and licence
 

@@ -62,8 +62,8 @@ data come from the template. Routing over authored roads remains open.
 Each generated slot is appended at a 32-byte boundary. Its new
 `PAR_MNG.ME` row updates the logical DSA and both lengths. The DSA
 uses a 24-bit sector number and a six-bit block index. The writer
-preserves the two intervening flags. Growth must fit verified zero
-padding within the final sector of each touched map file. The writer
+preserves the two intervening flags. By default growth must fit verified
+zero padding within the final sector of each touched map file. The writer
 updates UDF information length, the final short allocation descriptor
 and the descriptor CRC, plus both byte orders of the ISO 9660 and
 Joliet file lengths. The changed files occupy contiguous optical sectors
@@ -77,3 +77,56 @@ closed seam and a separate bridge crossing. CU-P28 cold-booted from the
 rebuilt DVD, read the relocated payload, and displayed the network from
 both sides of the seam at 1/16 mile in the 2D map. This check covers
 CU-P28 on the 142-byte layout and that display scale.
+
+## New-sector allocation
+
+`--allocate-sectors` places an authored payload at the first 2,048-byte
+boundary at or after the map file's byte end instead of inside the final
+sector padding, so the allocation always grows by at least one sector.
+The sectors behind a map file belong to other files on these media, so the
+writer discovers their owners from the UDF allocation map and refuses
+anything it cannot prove.
+
+It accepts only these shapes:
+
+- the grown file is one contiguous run whose extents reach its information
+  length, and its last extent ends inside the partition;
+- every owner of a needed sector is a leaf file with one contiguous extent
+  and a recorded length that covers its information length, and no two
+  files claim the same block;
+- each owner's ISO 9660 and Joliet record is found exactly once per tree
+  and names the same storage as its UDF entry;
+- the appended tail, the grown partition and the moved anchor stay inside
+  the image, and every rewritten value fits its field.
+
+Each owner keeps its size and one contiguous extent. It moves to the first
+sector behind the old end of the image, in file-entry order, and the
+backup anchor moves into the new last sector. The writer patches every UDF
+file entry it changes (short allocation descriptors, information length
+when it grows, tag CRC and checksum), every copy of the UDF partition
+descriptor, the logical volume integrity descriptor, both byte orders of
+the ISO 9660 and Joliet volume space size, and the directory records of
+every changed file in both trees. It clears the sector the old anchor
+leaves behind. A volume whose integrity descriptor does not carry exactly
+one free-space and one size entry for one partition is refused, because the
+writer cannot then keep it coherent.
+
+The integrity free-space entry is recomputed as the number of partition
+blocks that no file entry, directory extent, allocation extent or
+identified volume descriptor claims. The recorded value is not carried
+forward: it already disagrees with the unclaimed blocks on the sampled
+media, and the computed count is the only one the writer can prove.
+
+Relocated data lands above 4 GiB because the tail follows the old image
+end. Reads through the UDF extents do cross that boundary on these discs,
+which the existing map files already demonstrate. An address read through
+the ISO 9660 directory instead would wrap at 4 GiB, so a later guest check
+has to show the moved file is still reachable; the roots themselves stay
+below the boundary.
+
+`--dry-run` runs the whole plan, including every refusal, and prints the
+report instead of writing an image. Under `--allocate-sectors` the report
+lists the payload offsets, the old and new extents and lengths of the grown
+file and of each relocation, the freed and remaining free ranges, the
+partition and image growth, every metadata field and the ordered patch list
+with the SHA-256 of the bytes each patch replaces.

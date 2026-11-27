@@ -8,7 +8,8 @@ is the link ID and its span, with coordinates and direction as checks.
 
 This page covers record layouts checked on one MMM+ set and one NA VNS
 MMM DVD. Names and units drawn from JIS D 0810:2004 sections 13 and 14
-and the road link ID definitions in section 10.2.6 describe the format.
+and the road link ID definitions in section 11.2.7 describe the format.
+The route side's own cross-reference prints that section as 10.2.6.
 The profile pages distinguish observed media values, guest read
 coverage and unresolved behavior.
 
@@ -132,7 +133,9 @@ The regulation word uses bits 15–12 for incoming link ordinal, bits
 An ordinal `F` selects all arms for that side. In the standard, `7F` is an
 unconditional prohibition. Conditional records refer to a condition
 table. The handling of time and vehicle classes by these guests has
-yet to be checked.
+yet to be checked. [Regulation records](regulations.md) give the
+selector encoding, the condition frame a conditional code names, and
+what the standard leaves to metadata.
 
 ### Optional link-block suffixes
 
@@ -178,10 +181,11 @@ directed-link reverse bit to orient the matched geometry.
 ## Appending one routed connector
 
 A connector between two existing interior route nodes fits without
-moving any stock record. The supported subset appends one directed
+moving any stock route record. The supported subset appends one directed
 link row to the source node's block, one cost record at the end of the
 timed cost group and one chain at the end of one display class. It
-rewires only the two display junction words that the new chain joins.
+rewires the two display junction words that the new chain joins, and it
+rebases the pointers of every display chain that moves behind the insert.
 Cost ordinals, the other node offsets, the boundary coordinates and the
 ancestor correspondence stay in place, so a stock route that crosses
 the region keeps its links.
@@ -209,8 +213,9 @@ forward-only, `10` reverse-only and `00` both ways. On one level-1
 region and its display parcel, 388 cost records matched their chains
 with `01` against forward-only access, `10` against reverse-only and
 `00` against access both ways, so the code and the cost record's
-access bits at +8 agree in every case. Bit 15 of that word is a
-display survey flag and is clear in the same sample.
+access bits at +8 agree in every case. Bit 15 of the shape attribute word
+is clear in the same sample; its role is unverified, and nothing here reads
+it.
 
 The display node kind bits mark the chain arm: a first arm uses 1, a
 last arm uses 2 and an interior point uses 0. A junction ring is

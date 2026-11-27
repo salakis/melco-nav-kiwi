@@ -326,7 +326,7 @@ the MMM+ management tables. Unknown and unused fields are preserved.
 | --- | ---: | ---: | --- |
 | Distribution header | 0 | 2 | Total header length in 16-bit words |
 | Distribution header | 26, 28 | 2 each | Level record count and total block-set record count |
-| Distribution header | 30 | 114 per record | Level table, followed by the block-set table |
+| Distribution header | 30 | 114 or 142 per record | Level table, followed by the block-set table |
 | Level record | 0 | 2 | Level in bits 15 through 10 |
 | Level record | 24, 26, 28 | 2 each | Dimensions for sets per level, blocks per set and slots per block. Each byte stores one dimension minus one. Multiply the two decoded dimensions for the record count. |
 | Level record | 36 | 2 | Offset of the first block-set record in words |

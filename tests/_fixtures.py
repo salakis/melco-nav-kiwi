@@ -40,6 +40,7 @@ def dvd_image(path: str, *, modules: Sequence[Tuple[str, str]] = DVD_MODULE,
               extents: Mapping[str, Sequence[int]] | None = None,
               partial_allocation: bool = False,
               contiguous_extents: bool = False,
+              backup_anchor: bool = False, integrity: bool = False,
               overrides: Mapping[str, bytes] | None = None) -> str:
     """Write generated MMM runtime DVD media."""
     files = {
@@ -67,7 +68,8 @@ def dvd_image(path: str, *, modules: Sequence[Tuple[str, str]] = DVD_MODULE,
     return _media.build_image(
         path, volume_id=volume_id, files=files, directories=directories,
         extents=extents or {}, partial_allocation=partial_allocation,
-        contiguous_extents=contiguous_extents,
+        contiguous_extents=contiguous_extents, backup_anchor=backup_anchor,
+        integrity=integrity,
     )
 
 

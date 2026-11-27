@@ -20,7 +20,7 @@ import struct
 from dataclasses import dataclass
 from typing import Callable, Tuple
 
-from .errors import MediaFormatError
+from .errors import MediaFormatError, UnsupportedRecord
 
 SECTOR_SIZE = 2048
 ANCHOR_SECTOR = 256
@@ -32,6 +32,7 @@ TAG_PARTITION = 5
 TAG_LOGICAL_VOLUME = 6
 TAG_UNALLOCATED = 7
 TAG_TERMINATOR = 8
+TAG_INTEGRITY = 9
 
 VOLUME_DESCRIPTOR_TAGS = tuple(range(TAG_PRIMARY_VOLUME, TAG_TERMINATOR + 1))
 TAG_FILE_SET = 256
@@ -104,6 +105,85 @@ def check_descriptor(data: bytes, expected: Tuple[int, ...], where: str,
                 "%s: descriptor records location %d, expected %d"
                 % (where, recorded, location)
             )
+
+
+def refresh_descriptor(descriptor: bytearray, location: int | None = None,
+                      cover: int | None = None) -> None:
+    """Recompute a descriptor tag after its body changed.
+
+    ``location`` rewrites the tag's own location field.  ``cover`` extends
+    the declared CRC length, which the runtime file entries need when an
+    edit reaches past the body they check, and never shortens it.
+    """
+    if location is not None:
+        if not 0 <= location < 1 << 32:
+            raise UnsupportedRecord(
+                "descriptor location %d does not fit its tag" % location
+            )
+        struct.pack_into("<I", descriptor, 12, location)
+    length = _u16(descriptor, 10)
+    if cover is not None and cover > length:
+        length = cover
+        struct.pack_into("<H", descriptor, 10, length)
+    if 16 + length > len(descriptor):
+        raise UnsupportedRecord(
+            "descriptor CRC length %d exceeds the %d written bytes"
+            % (length, len(descriptor))
+        )
+    struct.pack_into("<H", descriptor, 8, crc16(descriptor[16:16 + length]))
+    descriptor[4] = 0
+    descriptor[4] = sum(descriptor[:16]) & 0xFF
+
+
+def allocation_span(data: bytes, where: str) -> Tuple[int, int]:
+    """Return the first allocation descriptor offset and the extent end.
+
+    A file entry and an extended file entry place the descriptor lengths
+    at different offsets, so the caller names the descriptor in ``where``.
+    """
+    if _u16(data, 0) == TAG_EXTENDED_FILE_ENTRY:
+        extended_attributes = _u32(data, 204)
+        allocation_length = _u32(data, 208)
+        start = 212 + extended_attributes
+    else:
+        extended_attributes = _u32(data, 168)
+        allocation_length = _u32(data, 172)
+        start = 176 + extended_attributes
+    if allocation_length % 8:
+        raise MediaFormatError(
+            "%s: allocation descriptors take %d bytes, which is not a "
+            "whole number of 8-byte descriptors" % (where, allocation_length)
+        )
+    end = start + allocation_length
+    if end > len(data):
+        raise MediaFormatError("%s: allocation descriptors are truncated" % where)
+    return start, end
+
+
+def write_extents(descriptor: bytearray, where: str,
+                  extents: Tuple[Tuple[int, int], ...]) -> int:
+    """Replace a file entry's allocation descriptors in place.
+
+    The descriptor count has to stay the same, so a caller can only move
+    or resize the extents a file entry already declares.  Returns the
+    offset one past the last descriptor.
+    """
+    start, end = allocation_span(bytes(descriptor), where)
+    if len(extents) * 8 != end - start:
+        raise UnsupportedRecord(
+            "%s: %d extents do not fit the %d recorded descriptors"
+            % (where, len(extents), (end - start) // 8)
+        )
+    offset = start
+    for length, block in extents:
+        if not 0 < length < 1 << 30 or not 0 < block < 1 << 32:
+            raise UnsupportedRecord(
+                "%s: extent (%d, %d) does not fit its allocation descriptor"
+                % (where, length, block)
+            )
+        struct.pack_into("<II", descriptor, offset, length, block)
+        offset += 8
+    return end
 
 
 def decode_identifier(raw: bytes) -> str:
@@ -193,6 +273,8 @@ class UDFVolume:
         check_descriptor(data, (TAG_ANCHOR,), where, ANCHOR_SECTOR)
         self.main_length = _u32(data, 16)
         self.main_sector = _u32(data, 20)
+        self.reserve_length = _u32(data, 24)
+        self.reserve_sector = _u32(data, 28)
         if not self.main_length:
             raise MediaFormatError("%s: no main volume descriptor sequence" % where)
 
@@ -213,6 +295,8 @@ class UDFVolume:
         self.logical_volume_label = None
         self.primary_volume_label = None
         self.file_set_block = 0
+        self.integrity_length = 0
+        self.integrity_sector = 0
         for index in range(0, self.main_length, SECTOR_SIZE):
             descriptor = data[index:index + SECTOR_SIZE]
             if not any(descriptor[:16]):
@@ -236,6 +320,8 @@ class UDFVolume:
                 self.logical_volume_label = self._dstring(descriptor[84:212])
                 file_set = _u32(descriptor, 252)
                 self.file_set_block = file_set
+                integrity = struct.unpack_from("<II", descriptor, 432)
+                self.integrity_length, self.integrity_sector = integrity
             elif tag_id == TAG_PRIMARY_VOLUME:
                 self.primary_volume_label = self._dstring(descriptor[24:56])
             elif tag_id == TAG_TERMINATOR:
@@ -272,6 +358,62 @@ class UDFVolume:
         if self.revision is None:
             return "unknown"
         return "%d.%02x" % (self.revision >> 8, self.revision & 0xFF)
+
+    @property
+    def image_size(self) -> int:
+        """Return the length of the image in bytes."""
+        return self._size
+
+    @property
+    def image_sectors(self) -> int:
+        """Return the length of the image in whole sectors."""
+        if self._size % SECTOR_SIZE:
+            raise MediaFormatError(
+                "the image length %d is not a whole number of sectors" % self._size
+            )
+        return self._size // SECTOR_SIZE
+
+    def anchor(self, sector: int = ANCHOR_SECTOR) -> bytes:
+        """Read and validate one anchor volume descriptor."""
+        where = "anchor volume descriptor"
+        data = self._read_sector(sector, where)
+        check_descriptor(data, (TAG_ANCHOR,), where, sector)
+        return data
+
+    def integrity_entries(self) -> Tuple[int, int] | None:
+        """Return the integrity descriptor's free-space and size entries.
+
+        The logical volume descriptor names the integrity sequence.  A
+        volume that maintains none reports ``None``; otherwise the entry
+        has to describe exactly one partition, with its free-space and size
+        entries in the eight bytes before the implementation use.  The size
+        entry has to agree with the partition descriptor, which is what lets
+        a caller prove the field's meaning before it rewrites it.
+        """
+        if not self.integrity_length:
+            return None
+        where = "logical volume integrity descriptor"
+        data = self._read_sector(self.integrity_sector, where)
+        check_descriptor(data, (TAG_INTEGRITY,), where, self.integrity_sector)
+        partitions = _u32(data, 72)
+        implementation = _u32(data, 76)
+        start = 16 + _u16(data, 10) - implementation
+        if partitions != 1 or start != 88:
+            raise UnsupportedRecord(
+                "%s: %d partitions and %d bytes of implementation use leave "
+                "no single free-space and size pair" % (where, partitions, implementation)
+            )
+        free, size = _u32(data, 80), _u32(data, 84)
+        if size != self.partition_blocks:
+            raise MediaFormatError(
+                "%s: size entry %d disagrees with the partition length %d"
+                % (where, size, self.partition_blocks)
+            )
+        if free > self.partition_blocks:
+            raise MediaFormatError(
+                "%s: free space entry %d exceeds the partition" % (where, free)
+            )
+        return free, size
 
     # -- partition access ----------------------------------------------
 
@@ -310,23 +452,7 @@ class UDFVolume:
             data, (TAG_FILE_ENTRY, TAG_EXTENDED_FILE_ENTRY), where, block
         )
         information_length = _u64(data, 56)
-        if _u16(data, 0) == TAG_EXTENDED_FILE_ENTRY:
-            extended_attributes = _u32(data, 204)
-            allocation_length = _u32(data, 208)
-            start = 212 + extended_attributes
-        else:
-            extended_attributes = _u32(data, 168)
-            allocation_length = _u32(data, 172)
-            start = 176 + extended_attributes
-        if allocation_length % 8:
-            raise MediaFormatError(
-                "%s: allocation descriptors take %d bytes, which is not a "
-                "whole number of 8-byte descriptors"
-                % (where, allocation_length)
-            )
-        end = start + allocation_length
-        if end > len(data):
-            raise MediaFormatError("%s: allocation descriptors are truncated" % where)
+        start, end = allocation_span(data, where)
         extents = []
         for offset in range(start, end, 8):
             length = _extent_length(
@@ -402,3 +528,54 @@ def read_file_range(volume: UDFVolume, block: int) -> Callable[[int, int], bytes
         return volume.read(block, offset, size)
 
     return read_at
+
+
+def partition_descriptors(volume: UDFVolume) -> Tuple[Tuple[int, bytes], ...]:
+    """Return the sector and bytes of every partition descriptor copy.
+
+    An anchor names a main and a reserve volume descriptor sequence, and
+    each sequence carries its own copy of the partition descriptor, so a
+    caller that grows the partition has to rewrite every copy.  The copies
+    must agree on the partition they describe.
+    """
+    copies: Tuple[Tuple[int, bytes], ...] = ()
+    for length, start in (
+        (volume.main_length, volume.main_sector),
+        (volume.reserve_length, volume.reserve_sector),
+    ):
+        if not length:
+            continue
+        if length % SECTOR_SIZE:
+            raise MediaFormatError(
+                "volume descriptor sequence length %d is not sector aligned" % length
+            )
+        found = []
+        for sector in range(start, start + length // SECTOR_SIZE):
+            data = volume.sector(sector)
+            if not any(data[:16]):
+                continue
+            tag_id = _u16(data, 0)
+            if tag_id not in VOLUME_DESCRIPTOR_TAGS:
+                raise MediaFormatError(
+                    "volume descriptor at sector %d has unrecognised tag %d"
+                    % (sector, tag_id)
+                )
+            check_descriptor(data, VOLUME_DESCRIPTOR_TAGS, "volume descriptor", sector)
+            if tag_id == TAG_PARTITION:
+                found.append((sector, data))
+            elif tag_id == TAG_TERMINATOR:
+                break
+        if len(found) != 1:
+            raise MediaFormatError(
+                "volume descriptor sequence at sector %d carries %d partition "
+                "descriptors, expected one" % (start, len(found))
+            )
+        copies += tuple(found)
+    if not copies:
+        raise MediaFormatError("the volume declares no partition descriptor")
+    described = {(_u32(data, 188), _u32(data, 192)) for _, data in copies}
+    if len(described) != 1:
+        raise MediaFormatError(
+            "the partition descriptor copies describe different partitions"
+        )
+    return copies

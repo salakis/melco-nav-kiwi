@@ -1,7 +1,9 @@
 # Common KIWI structures
 
 See [routing records and display links](routing.md) for the field layout
-of the route graph and its link IDs.
+of the route graph and its link IDs, and
+[display chain edits](display-edits.md) for what a writer may change in a
+chain and what it has to recompute.
 
 ## Optical media and binary fields
 
@@ -20,8 +22,11 @@ A data sector address (`DSA`) uses three bytes for the sector number.
 On the sampled discs the bottom six bits of the fourth byte give the
 intra-sector block index. With the declared sizes the byte offset within
 the selected address space is `sector * 2048 + block * 32`.
-`FF FF FF FF` denotes a null address. The [media profiles](../README.md)
-describe how the logical address space is supplied.
+`FF FF FF FF` denotes a null address. The [MMM runtime DVD address
+page](../mmm-dvd/parcel-address.md) gives the bit layout of the word and
+the consumer model that the drive traces show. The
+[media profiles](../README.md) describe how the logical address space is
+supplied.
 
 A four-byte PID axis stores a sign bit and whole arc-seconds across two
 big-endian words. Bits 14–0 of the first word are the high seconds bits.
@@ -51,8 +56,8 @@ address. Block counts describe the managed frames and can differ from
 the size of the logical file that holds them. File roles and values may
 vary with the media profile.
 
-Byte-exact decode and encode checks covered `ALLDATA.KWI` on all four
-images and the alternate `ALLDATA.ME3` on the NA VNS sample.
+Decode checks covered `ALLDATA.KWI` on all four images and the alternate
+`ALLDATA.ME3` on the NA VNS sample; the catalog has a reader and no writer.
 
 ## LOADING.KWI catalog
 

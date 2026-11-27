@@ -10,9 +10,10 @@ that the ISO directory entries for patched files share their UDF extents.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterator
+import struct
+from typing import Callable, Dict, Iterator, Tuple
 
-from .errors import MediaFormatError
+from .errors import MediaFormatError, UnsupportedRecord
 from .udf import SECTOR_SIZE
 
 IDENTIFIER_SECTOR = 16
@@ -112,6 +113,13 @@ def _directories(read_at: Callable[[int, int], bytes], entry: tuple[int, int, in
 
 
 def _roots(read_at: Callable[[int, int], bytes]) -> Iterator[tuple[str, tuple[int, int, int]]]:
+    for _, encoding, descriptor in _views(read_at):
+        yield encoding, _directory_record(descriptor[156:190])
+
+
+def _views(read_at: Callable[[int, int], bytes]
+           ) -> Iterator[Tuple[int, str, bytes]]:
+    """Yield the sector, encoding and bytes of each readable ISO view."""
     for sector in range(IDENTIFIER_SECTOR, LAST_IDENTIFIER_SECTOR):
         descriptor = read_at(sector * SECTOR_SIZE, SECTOR_SIZE)
         if len(descriptor) != SECTOR_SIZE or descriptor[1:6] != STANDARD_IDENTIFIER:
@@ -127,7 +135,19 @@ def _roots(read_at: Callable[[int, int], bytes]) -> Iterator[tuple[str, tuple[in
             continue
         if descriptor[128:132] != b"\x00\x08\x08\x00":
             raise MediaFormatError("unsupported ISO logical block size")
-        yield encoding, _directory_record(descriptor[156:190])
+        yield sector, encoding, descriptor
+
+
+def _directory_children(read_at: Callable[[int, int], bytes],
+                        entry: Tuple[int, int, int], encoding: str
+                        ) -> Dict[str, Tuple[int, Tuple[int, int, int]]]:
+    """Map a directory's child names to their record addresses and extents."""
+    found: Dict[str, Tuple[int, Tuple[int, int, int]]] = {}
+    for key, address, raw in _records(read_at, entry, encoding):
+        if key in found:
+            raise MediaFormatError("ambiguous ISO name %s" % key)
+        found[key] = address, _directory_record(raw)
+    return found
 
 
 def shared_root_records(read_at: Callable[[int, int], bytes], files: dict[str, tuple[int, int]]
@@ -172,3 +192,117 @@ def check_shared_extents(read_at: Callable[[int, int], bytes],
                 raise MediaFormatError("ISO bridge and UDF use different storage for %s" % name)
     if not primary:
         raise MediaFormatError("the source has no ISO 9660 primary volume")
+
+
+def volume_descriptors(read_at: Callable[[int, int], bytes]
+                       ) -> Dict[str, Tuple[int, bytes]]:
+    """Return the sector and bytes of each ISO 9660 and Joliet descriptor."""
+    return {encoding: (sector, descriptor)
+            for sector, encoding, descriptor in _views(read_at)}
+
+
+def volume_space_size(descriptor: bytes) -> int:
+    """Read a volume descriptor's both-ended volume space size in sectors."""
+    if descriptor[80:84] != descriptor[84:88][::-1]:
+        raise MediaFormatError("ISO volume space size disagrees between its two copies")
+    return int.from_bytes(descriptor[80:84], "little")
+
+
+def with_volume_space(descriptor: bytes, sectors: int) -> bytes:
+    """Return a volume descriptor with a new both-ended volume space size."""
+    if not 0 <= sectors < 1 << 32:
+        raise UnsupportedRecord("volume space size %d does not fit its ISO field" % sectors)
+    updated = bytearray(descriptor)
+    updated[80:84] = struct.pack("<I", sectors)
+    updated[84:88] = struct.pack(">I", sectors)
+    return bytes(updated)
+
+
+def _named_record(read_at: Callable[[int, int], bytes], entry: Tuple[int, int, int],
+                  encoding: str, name: str) -> Tuple[int, Tuple[int, int, int], bytes]:
+    """Return the one record a directory holds for a name."""
+    matches = [(address, raw) for key, address, raw in _records(read_at, entry, encoding)
+               if key == name.upper()]
+    if not matches:
+        raise MediaFormatError("the ISO bridge has no %s" % name)
+    if len(matches) > 1:
+        raise MediaFormatError("ambiguous ISO name %s" % name)
+    address, raw = matches[0]
+    return address, _directory_record(raw), raw
+
+
+def _nested(read_at: Callable[[int, int], bytes], entry: Tuple[int, int, int],
+            encoding: str, name: str) -> Tuple[int, int, int]:
+    """Descend into one named directory record."""
+    _, child, _ = _named_record(read_at, entry, encoding, name)
+    if not child[2] & 2:
+        raise MediaFormatError("%s is not an ISO directory" % name)
+    if not 0 < child[1] <= 8 << 20 or child[0] + child[1] > 1 << 32:
+        raise MediaFormatError("ISO directory %s lies beyond the CU-P28 address limit" % name)
+    return child
+
+
+def catalog_path_records(read_at: Callable[[int, int], bytes],
+                         files: Dict[Tuple[str, ...], Tuple[int, int]]
+                         ) -> Dict[Tuple[str, ...], Tuple[Tuple[int, bytes], ...]]:
+    """Find the records that name each path in both ISO trees.
+
+    ``files`` maps a path of directory names and one file name to the
+    physical byte offset and size the UDF volume records.  A path has to
+    appear exactly once below each root and name the same storage, which is
+    what lets a caller rewrite the record without guessing which copy, or
+    which file, it found.  Each result holds the record's byte address and
+    its bytes, in ASCII then Joliet order.
+    """
+    roots = dict(_roots(read_at))
+    if roots.keys() != {"ascii", "utf-16-be"}:
+        raise MediaFormatError("runtime DVD authoring requires ISO 9660 and Joliet roots")
+    result: Dict[Tuple[str, ...], Tuple[Tuple[int, bytes], ...]] = {}
+    for path, span in files.items():
+        if not path or any(not name for name in path):
+            raise MediaFormatError("a catalog path needs at least one file name")
+        if roots["ascii"][0] + roots["ascii"][1] > 1 << 32:
+            raise MediaFormatError("runtime DVD directory lies beyond the CU-P28 address limit")
+        records = []
+        for encoding in ("ascii", "utf-16-be"):
+            entry = roots[encoding]
+            for name in path[:-1]:
+                entry = _nested(read_at, entry, encoding, name)
+            address, extent, raw = _named_record(read_at, entry, encoding, path[-1])
+            if extent[2] & 2:
+                raise MediaFormatError(
+                    "%s is an ISO directory" % "/".join(path)
+                )
+            if (extent[0], extent[1]) != span:
+                raise MediaFormatError(
+                    "ISO bridge and UDF use different storage for %s" % "/".join(path)
+                )
+            records.append((address, raw))
+        result[path] = tuple(records)
+    return result
+
+
+def retarget_record(record: bytes, extent: int | None = None,
+                    size: int | None = None) -> bytes:
+    """Return a directory record with a new extent and data length.
+
+    Both values are stored twice, little-endian and big-endian, so a
+    rewrite keeps the two copies equal.  ``extent`` is a physical byte
+    offset and ``size`` a byte length, which is what the UDF volume records
+    name.
+    """
+    physical, length, _ = _directory_record(record)
+    if extent is None:
+        extent = physical
+    if size is None:
+        size = length
+    if extent % SECTOR_SIZE or not 0 <= extent // SECTOR_SIZE < 1 << 32:
+        raise UnsupportedRecord("ISO directory record extent %d does not fit its sector field" % extent)
+    if not 0 <= size < 1 << 32:
+        raise UnsupportedRecord("ISO directory record size %d does not fit its field" % size)
+    updated = bytearray(record)
+    struct.pack_into("<I", updated, 2, extent // SECTOR_SIZE)
+    struct.pack_into(">I", updated, 6, extent // SECTOR_SIZE)
+    struct.pack_into("<I", updated, 10, size)
+    struct.pack_into(">I", updated, 14, size)
+    return bytes(updated)

@@ -32,6 +32,7 @@ ISO_ROOT_SECTOR = 22
 ISO_JOLIET_ROOT_SECTOR = 23
 ISO_CHILD_SECTOR = 24
 UDF_VDS_SECTOR = 32
+INTEGRITY_SECTOR = 64
 ANCHOR_SECTOR = 256
 
 TAG_PRIMARY_VOLUME = 1
@@ -40,6 +41,7 @@ TAG_PARTITION = 5
 TAG_LOGICAL_VOLUME = 6
 TAG_UNALLOCATED = 7
 TAG_TERMINATOR = 8
+TAG_INTEGRITY = 9
 TAG_FILE_SET = 256
 TAG_FILE_IDENTIFIER = 257
 TAG_FILE_ENTRY = 261
@@ -184,7 +186,7 @@ def udf_primary_volume_descriptor(volume_id: str) -> bytes:
     return bytes(finish_tag(descriptor))
 
 
-def udf_logical_volume_descriptor(volume_id: str) -> bytes:
+def udf_logical_volume_descriptor(volume_id: str, integrity: bool = False) -> bytes:
     descriptor = tagged(TAG_LOGICAL_VOLUME, UDF_VDS_SECTOR + 1, SECTOR - 16)
     descriptor[84:212] = dstring(volume_id, 128)
     struct.pack_into("<I", descriptor, 212, SECTOR)
@@ -196,6 +198,8 @@ def udf_logical_volume_descriptor(volume_id: str) -> bytes:
     struct.pack_into("<I", descriptor, 264, 6)
     struct.pack_into("<I", descriptor, 268, 1)
     descriptor[272:304] = b"*synthetic test media".ljust(32, b"\x00")
+    if integrity:
+        struct.pack_into("<II", descriptor, 432, SECTOR, INTEGRITY_SECTOR)
     struct.pack_into("<BBHH", descriptor, 440, 1, 6, 0, 0)
     return bytes(finish_tag(descriptor))
 
@@ -217,11 +221,12 @@ def udf_terminator(location: int) -> bytes:
     return bytes(finish_tag(tagged(TAG_TERMINATOR, location, SECTOR - 16)))
 
 
-def udf_volume_descriptors(volume_id: str, partition_blocks: int) -> bytes:
+def udf_volume_descriptors(volume_id: str, partition_blocks: int,
+                           integrity: bool = False) -> bytes:
     return b"".join(
         (
             udf_primary_volume_descriptor(volume_id),
-            udf_logical_volume_descriptor(volume_id),
+            udf_logical_volume_descriptor(volume_id, integrity=integrity),
             udf_partition_descriptor(partition_blocks),
             udf_unallocated_descriptor(),
             udf_terminator(UDF_VDS_SECTOR + 4),
@@ -229,8 +234,25 @@ def udf_volume_descriptors(volume_id: str, partition_blocks: int) -> bytes:
     )
 
 
-def udf_anchor() -> bytes:
-    descriptor = tagged(TAG_ANCHOR, ANCHOR_SECTOR, 496)
+def udf_integrity_descriptor(partition_blocks: int, free_blocks: int = 0) -> bytes:
+    """One closed, single-partition logical volume integrity descriptor.
+
+    The free-space and size entries sit in the eight bytes before the
+    implementation use, which is the layout the sampled media carry.
+    """
+    descriptor = tagged(TAG_INTEGRITY, INTEGRITY_SECTOR, 118)
+    struct.pack_into("<I", descriptor, 28, 1)
+    struct.pack_into("<II", descriptor, 32, 0, 0)
+    struct.pack_into("<I", descriptor, 72, 1)
+    struct.pack_into("<I", descriptor, 76, 46)
+    struct.pack_into("<II", descriptor, 80, free_blocks, partition_blocks)
+    descriptor[88:120] = b"*synthetic test media".ljust(32, b"\x00")
+    struct.pack_into("<IIHHH", descriptor, 120, 1, 1, 0x0102, 0x0102, 0x0102)
+    return bytes(finish_tag(descriptor))
+
+
+def udf_anchor(location: int = ANCHOR_SECTOR) -> bytes:
+    descriptor = tagged(TAG_ANCHOR, location, 496)
     struct.pack_into("<II", descriptor, 16, 5 * SECTOR, UDF_VDS_SECTOR)
     struct.pack_into("<II", descriptor, 24, 0, 0)
     return bytes(finish_tag(descriptor))
@@ -418,7 +440,8 @@ def build_image(path: str, *, volume_id: str = "KIWI-SYNTHETIC",
                 directories: Mapping[str, Mapping[str, bytes]] | None = None,
                 extents: Mapping[str, Sequence[int]] | None = None,
                 joliet: bool = True, extended_entries: bool = False,
-                partial_allocation: bool = False, contiguous_extents: bool = False) -> str:
+                partial_allocation: bool = False, contiguous_extents: bool = False,
+                backup_anchor: bool = False, integrity: bool = False) -> str:
     """Write one synthetic bridge image and return its path.
 
     ``extents`` maps a root file name to the byte lengths of its
@@ -427,6 +450,10 @@ def build_image(path: str, *, volume_id: str = "KIWI-SYNTHETIC",
     root file entries as UDF extended file entries.  ``partial_allocation``
     truncates the last allocation descriptor of every root file by four
     bytes, which leaves the directory readable and the file entry damaged.
+    ``backup_anchor`` adds the trailing sector a real bridge keeps for the
+    backup anchor, so the partition ends one sector before the image.
+    ``integrity`` adds the logical volume integrity descriptor the logical
+    volume descriptor then names.
     """
     roots = [_File(name, data, tuple(extents[name]) if extents and name in extents
                    else None)
@@ -484,7 +511,7 @@ def build_image(path: str, *, volume_id: str = "KIWI-SYNTHETIC",
             place(member)
 
     partition_blocks = next_block
-    total_sectors = PARTITION_START + partition_blocks
+    total_sectors = PARTITION_START + partition_blocks + (1 if backup_anchor else 0)
 
     def sector(block: int) -> int:
         return PARTITION_START + block
@@ -599,8 +626,12 @@ def build_image(path: str, *, volume_id: str = "KIWI-SYNTHETIC",
             write_sector(group.iso_sector, group.iso_data)
             write_sector(group.joliet_sector, group.joliet_data)
         handle.seek(UDF_VDS_SECTOR * SECTOR)
-        handle.write(udf_volume_descriptors(volume_id, partition_blocks))
+        handle.write(udf_volume_descriptors(volume_id, partition_blocks, integrity=integrity))
         write_sector(ANCHOR_SECTOR, udf_anchor())
+        if integrity:
+            write_sector(INTEGRITY_SECTOR, udf_integrity_descriptor(partition_blocks))
+        if backup_anchor:
+            write_sector(total_sectors - 1, udf_anchor(total_sectors - 1))
 
         write_block(0, udf_file_set_descriptor(root_fe))
         write_block(1, udf_terminator(1))
