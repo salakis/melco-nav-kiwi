@@ -115,6 +115,21 @@ elevation block and no regulation block. The link attributes carry the
 road type in bits 15–12 and zero in the remaining bits. The three blocks
 follow in the order shape, node connection, node additional.
 
+### Routed chains
+
+A chain a unit routes over keeps this header and adds the optional ID
+pair, a 32-bit link number then its endpoint difference, so the header is
+22 bytes and the pair sits at 16. Attribute bit 11 is what announces the
+pair, and the same bit is read on both profiles.
+
+A routed chain also fills two node-record words the demo leaves zero: word
+1 at +4 carries `0021` and word 3 at +8 carries `0800`. Its attribute word
+reads `4CD0` at road type 4, while the display-only writer sets the pair
+and keeps `0840`. Nothing outside the routed writer emits those words, and
+what the `0800` bits select is unknown. The [field
+inventory](../field-inventory.md#chain-header-in-both-widths) gives the
+per-bit evidence.
+
 ### Shape records
 
 One record per node, in node order:
@@ -163,6 +178,70 @@ from any arm visits every arm of the junction exactly once and returns to
 the start. `melco_nav_kiwi.common.junction_rings` returns that order and
 rejects a coordinate whose references close a shorter cycle, point twice
 at one arm or leave an arm without a reference.
+
+### Boundary nodes
+
+A chain end (node type 1 or 2) whose shape coordinate lies on a parcel
+edge is a boundary node. On the factory disc its node-connection word
+does not use the same-node fields for a junction ring inside the parcel.
+It names the matching node of the **adjacent** parcel:
+
+| Bits | Boundary node |
+| --- | --- |
+| 31–30 | Node type, unchanged (1 start, 2 end). |
+| 29 | 1, boundary. |
+| 28 | Median open, unchanged. |
+| 27–25 | Direction of the adjacent parcel: 0 north (y = 4095), 2 east (x = 4095), 4 south (y = 0), 6 west (x = 0). |
+| 24–21 | Display class of the partner chain in the adjacent parcel. |
+| 20–9 | Chain number of the partner within that display class, in frame order. |
+| 8–0 | Node index of the partner within its chain. |
+
+Evidence: every one of the 84 boundary nodes in five stock Andorra
+level-0 parcels (`alv`, `santjulia`, `ordino`, `pas`, `canillo-mtn`) has a
+valid reference, and its direction matches the edge its coordinate lies
+on. Odd directions (corners) were not seen. Rows grow north and columns
+east in the `PAR_MNG.ME` cell grid, so the partner parcel is
+(row ± 1, column) or (row, column ± 1).
+
+CU-P2006 Navi follows the reference whenever a route leaves a parcel
+while it creates guidance. The route planner's guide-link creator step
+(`0x3CB530` → pass `0x3CCB14` → per-link generator `0x3CD248`) calls
+`0x40E08` → `0x70E28` → `0x6DBF4` at each pass end. That reads the node
+word, requires bit 29 and a chain other than `FFF`, then reads the
+node's shape coordinate through its node-additional offset and resolves
+the neighbour from the direction. If the reference is `FFF` it returns
+0, the step returns −1 and guidance creation stops at the first parcel
+edge. The route is still drawn, but no guidance point, voice prompt or
+guidance-bar text is produced. A stock run of Andorra la Vella → Soldeu
+makes ten passes, one per parcel crossed, each returning 0, then 1.
+
+**Writing them.** A parcel built on its own cannot know its partner, so
+linking runs once every parcel of a level exists.
+`melco_nav_kiwi.common.parcel_boundaries` does this:
+
+* `chain_nodes` walks the distribution header, the road frame's
+  display-class records, each chain header (optional link-ID,
+  route-number, guidance and street-address words), the shape records and
+  the node-connection records. It raises `RecordFormatError` when a chain's
+  sizes do not leave a whole number of node records.
+* `edge_nodes` keeps chain start and end nodes within 2 LSB of exactly one
+  edge. Nodes on two edges are corners: they are counted and left alone.
+* `link_boundaries({(row, col): parcel bytes})` pairs each edge node with
+  the start or end node on the opposite edge of the adjacent parcel whose
+  along-edge position is within 2 LSB. The nearest such node wins, ties
+  going to the lowest class, chain and node. It rewrites only that 4-byte
+  word, keeping bits 31–30 and 28, so sizes and offsets never change and
+  a second run changes nothing. Nodes without a neighbour parcel or a
+  partner keep their word and are counted.
+
+A generator calls it after it has built every parcel of a level. Payloads
+built before that can be patched in place by enumerating a level through
+`PAR_MNG.ME`: level-0 rows name their file, and overview parcels live in
+`PARCEL.KWI`. The Andorra build
+links 445 of 451 level-0 edge nodes (the other 6 end at an edge without a
+continuation), 66 of 66 at level 1 and 4 of 4 at level 2. With it, the
+stock and generated runs make the same ten passes, and a generated
+Soldeu route draws over every display level.
 
 ### Node-additional records
 
@@ -343,6 +422,12 @@ the MMM+ management tables. Unknown and unused fields are preserved.
 | Level-zero slot | 22 | 6 | Preserved words |
 | Split table | 0, 2 | 2 each | Type `0164` selects four subslots. The record stride is `14` words. |
 | Split table | 4 | 28 per record | Named subslot records in the same layout as an unsplit slot |
+
+The whole-slot size at +6 and the basic size at +20 are one statement:
+both count 32-byte blocks, both follow the authored content, and the DSA
+at +2 has to name an extent large enough for the larger of the two. A
+record whose basic size exceeds its whole size is refused, so a writer
+changes the pair together.
 
 The slot is read at its DSA for the whole size declared in the index.
 The reader checks that all declared frames fit and independently computes

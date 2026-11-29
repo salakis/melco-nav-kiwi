@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .common.errors import RecordFormatError, UnsupportedRecord
 from .common.manifest import inflate_volume, volume_layout
+from .common.route_boundary import touches
 from .common.route_connector import (
     DIRECTIONS, display_chains, metres_between, node_positions, region_payloads,
 )
@@ -33,8 +34,8 @@ def _boundary_index(graph: RouteFrame) -> dict:
     return index
 
 
-def _touches(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+_touches = touches
+"""The bounds predicate the boundary repair also uses, so both agree."""
 
 
 DISPLAY_ACCESS = {0: (True, True), 1: (True, False), 2: (False, True)}
@@ -239,13 +240,21 @@ def _validate(table: RegionTable, key: RegionKey, candidate: bytes | None,
 
 def validate_route_region(first: str, second: str, region: RegionKey,
                           candidate_path: str | None = None, *,
-                          selector=None, display_tolerance: float = 30.0) -> dict:
+                          selector=None, display_tolerance: float = 30.0,
+                          patches=None, related: tuple[RegionKey, ...] = ()) -> dict:
     """Read an MMM+ pair and optionally check one replacement frame in memory.
 
     With a parcel selector the check also joins the parcel's display chains
     to the region's cost records: their link-ID spans, their direction and
     access, and the two endpoints of each owned link.
+
+    ``patches`` is a sequence of ``(offset, bytes)`` overlays applied to the
+    route target as it is read, so a caller can validate the image it is
+    about to write instead of the one still on the disc: the replacement
+    region and every boundary repair reach the same reader this way.
+    ``related`` selects additional regions to validate against the same target.
     """
+    overlay = sorted(((at, bytes(value)) for at, value in patches or ()), key=lambda e: e[0])
     with ExitStack() as stack:
         pair, _, manifest = open_install_pair(stack, first, second, COMMAND)
         discs = [InstallDisc(disc.path, disc, manifest) for disc in pair]
@@ -258,8 +267,16 @@ def validate_route_region(first: str, second: str, region: RegionKey,
             return inflate_volume(owner.volume_bytes(volume.name), volume)
 
         def read(offset: int, length: int) -> bytes:
-            return b"".join(volume_data(i)[start:start + count]
-                            for i, _, start, count in volume_layout(target, offset, length))
+            data = bytearray(b"".join(volume_data(i)[start:start + count]
+                                      for i, _, start, count in volume_layout(
+                                          target, offset, length)))
+            for at, value in overlay:
+                if at >= offset + length:
+                    break
+                low, high = max(at, offset), min(at + len(value), offset + length)
+                if low < high:
+                    data[low - offset:high - offset] = value[low - at:high - at]
+            return bytes(data)
 
         table = RegionTable(read, target.size)
         candidate = None
@@ -274,4 +291,7 @@ def validate_route_region(first: str, second: str, region: RegionKey,
             entry, slot = read_parcel_slot(discs, manifest, selector)
             display = {"slot": slot, "tolerance": display_tolerance,
                        "target": entry.target, "offset": entry.offset}
-        return _validate(table, region, candidate, display)
+        report = _validate(table, region, candidate, display)
+        if related:
+            report["related"] = [_validate(table, key, None) for key in related]
+        return report

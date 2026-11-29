@@ -118,12 +118,21 @@ carry a boundary-to-upper table, inter-link costs and statistical
 cost offsets. Retain the suffix as opaque wherever variant sizes
 or ordering lack evidence.
 
+The directed rows occupy exactly the node's stored degree times the row
+width: there is no fixed slot table, and a slot the node does not declare
+occupies no bytes, so the next node's offset follows the last row it
+stores. The reader bounds each block by `width × degree + 2 ×
+regulations`, plus the upper-row index word when the node announces one,
+and then by the next offset (`common.route_region.decode_route_frame`),
+so a count and the rows that follow it have to agree. `F` in bits 24–21
+decodes to zero rows.
+
 | Offset | Bits | Directed link record |
 | --- | --- | --- |
-| 0 | 15, 14, 13, 12–0 | Erased, infrastructure, unassigned in the sampled interpretation, adjacent node ordinal. |
-| 2 | 15, 14–0 | Upper bit retained raw, cost record ordinal in the source region. Resolve the cost even when the destination node is in another region. |
+| 0 | 15, 14, 13, 12–0 | Erased-row marker, infrastructure in the standard's reading, unassigned in the sampled interpretation, adjacent node ordinal. A set erased marker makes the reader skip the row, and no sampled stock row sets it. Bit 14 is the `4000` flag the MMM+ writer sets on every authored row: it marks 2.2% of stock rows (`38961` of `1759781`) and is not a boundary marker, which is the node's bit 25. What bit 14 marks is unknown. |
+| 2 | 15, 14–0 | Upper bit retained raw, cost record ordinal in the source region. Resolve the cost even when the destination node is in another region. On the sampled media every cost ordinal fits in twelve bits, so bits 14 and 13 are clear there; the field itself is fifteen bits wide. |
 | 4 | 15, 14, 13 | Urban/suburban, quasi-urban motorway, reverse relative to display shape. |
-| 4 | 12–9 | Outgoing ordinal for the continuation from the incoming link. `F` means none. |
+| 4 | 12–9 | Outgoing ordinal for the continuation from the incoming link. `F` means none. `1E00` is that field with `F` and a bearing under 256, not a constant: the writer adds the bearing in bits 8–0, so a bearing of 256° or more changes bit 8. |
 | 4 | 8–0 | Bearing clockwise from north in degrees, measured along the link over at most 40 m. |
 | 6 | 15–0 | Adjacent region ordinal at this level. Present only on links owned by a route-region boundary node. The standard reserves `FFFF`. |
 
@@ -136,6 +145,13 @@ table. The handling of time and vehicle classes by these guests has
 yet to be checked. [Regulation records](regulations.md) give the
 selector encoding, the condition frame a conditional code names, and
 what the standard leaves to metadata.
+
+The readers here decode only the first of the two bytes, which carries
+both selectors; the second byte is skipped as a pair of bytes
+(`common.route_region.decode_route_frame` advances two per entry), so the
+selector bit and the traffic code the standard places in it have no
+decoded meaning in this toolkit yet. A row is two bytes wide whatever it
+selects.
 
 ### Optional link-block suffixes
 
@@ -165,6 +181,23 @@ group.
 | 10 | 15, 14–12, 11–0 | Unassigned high bit, length exponent `k`, magnitude. Length is magnitude × 4^k metres. The standard excludes magnitudes `FFE` and `FFF`. |
 | 12 | 2 bytes | A local endpoint node ordinal. The standard prefers the forward start when both endpoints are local. |
 | 14 | 15, 14–12, 11–0 | Optional time word. Unassigned high bit, exponent `m`, magnitude in units of 4^m tenths of a second. The standard gives `FFE` unknown and `FFF` infinite. |
+
+Only the two access bits at +8 are understood well enough to author. The
+MMM+ writer emits the sampled base `2A14` with them:
+
+| Direction the record permits | Word at +8 |
+| --- | --- |
+| both | `EA14` |
+| forward only | `AA14` |
+| reverse only | `6A14` |
+
+`6A14` is the word a verified control ended with when the forward bit of
+a stock record was cleared, which fixes the base at `2A14` rather than the
+standard's low bits alone (guest, one MMM+ installation). The roles of the
+remaining base bits are unknown. The length word at +10 is authored as a
+plain metre count with a zero exponent; a stock medium may encode the same
+length with a nonzero exponent, and the readers here do not normalise the
+two forms.
 
 The display chain attribute uses bit 11 for an ID pair, bit 7 for
 route target, bit 6 for omitted per-node differences and bit 4 for
@@ -256,6 +289,45 @@ times the grid width divided by 4,096 to the grid origin. Route nodes
 are quantized independently of the display parcel. Validate matching
 coordinates within the applicable grid error and keep native IDs.
 
+### How CU-P2006 Navi reads the grid
+
+The header widths and origins above are what a decoder needs. CU-P2006
+Navi does **not** use them when it maps a point into a region (`0x72578`,
+called by the planner's nearby-link search `0x72D8C` and by the conversion
+of route links back to degrees):
+
+| Rule | Evidence |
+| --- | --- |
+| The frame of the mapping is the region **row bounds** in the REGION table, not the grid header. | Conversion object fields +0x10…+0x24 hold the row bounds of the queried region (guest memory). |
+| One local scale serves both axes: `N = 8192 × lon_extent / 9600` at level 1, i.e. 4096 local units per standard cell of 4800 (lon) × 2400 (lat) 1/8″. | The guest held `N − 1 = 0x29C8` for a generated region of lon extent 12536: 12536 × 8192 / 9600 = 10697.4. |
+| A node's local position is its grid row (cell) index × 4096 plus its 12-bit fraction, per axis. | Per-row offset tables `0x0000, 0x1000, …` in the region object. |
+| Local units go back to degrees from a **cell-aligned** origin. | A generated region centred 2660 units east of a 4800 multiple put every route item 2664 units (0.092°) east of the stock positions of the same route. |
+
+So a region the firmware can search and draw is **k × k standard cells**
+(latitude extent = longitude extent / 2), its bounds sit on multiples of
+the cell, and its grid declares exactly those cells with matching origins.
+Stock level-1 regions are 2 × 2 such cells (the sampled Andorra region has
+origins 43200 = 9 × 4800 and 1224000 = 510 × 2400). The level-2 standard
+cell is 19200 × 9600, the stock level-2 grid width. `N = k × 4096` lives in
+a signed 16-bit local coordinate, so k ≤ 7. A region that breaks the rule
+still decodes and still routes, but the nearby-link search finds no link
+near the vehicle and route links come back at the wrong position. The
+route is then drawn nowhere and cannot be re-planned from the car.
+
+Stock levels 4 and 6 use non-square grids (2 × 1 cells of 307200 ×
+153600, and 1 × 2 cells of 1228800 × 614400). How Navi scales those was
+not traced, so the writers refuse those levels.
+
+`melco_nav_kiwi.common.route_grid` holds the rule: `STANDARD_CELL`,
+`aligned_window` (the smallest aligned k × k window that holds an
+extent), `regrid` (re-encode every node into the cell that holds it,
+checked to move by at most one grid step) and `grid_problems` (every way
+a frame departs from the rule, for validators). Negative coordinates use
+the same sign-magnitude angles as the rows, and the alignment floors
+towards −∞. That case has not been seen on a guest.
+
+### Upper-node rows
+
 The upper-node table begins with a 16-bit count and a 16-bit reserved
 word. The role of the reserved word is unverified in the guest.
 
@@ -272,7 +344,9 @@ The row index in the link block is zero-based. Consecutive rows
 refer to successive ancestors through the region management tree.
 The packed link words use four four-bit fields from least-significant
 to most-significant. The [MMM+ trace](../mmm-plus-hdd/routing.md#route-region-boundary-trace)
-establishes which side each field indexes. Upper links can aggregate
+establishes which side each field indexes. A nibble of `F` is unmapped:
+the validator skips it and counts no link for it
+(`route_validate._validate`). Upper links can aggregate
 multiple lower costs. The guest's choice to ascend or stay local is open.
 
 ## Evidence limits

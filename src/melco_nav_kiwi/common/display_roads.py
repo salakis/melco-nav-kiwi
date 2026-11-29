@@ -389,3 +389,115 @@ def verify_network(expected, seam, result):
             node = attrs[key]
             if forward.setdefault(name, node) != node or reverse.setdefault(node, name) != name:
                 raise MediaFormatError("the rebuilt media did not reproduce the authored junctions")
+
+
+ROUTED_SCALE = 0xF000
+"""Display-class word of the wide parcel dialect a routed chain sits under."""
+
+ROUTED_ATTRIBUTE = 0x4CD0
+"""Chain attribute word of an authored chain a unit routes over."""
+
+ROUTED_NODE_WORDS = ((4, 0x0021), (8, 0x0800))
+"""Node-record extension words of an authored routed chain, as offsets."""
+
+ROUTED_SHAPE_OFFSET = 22
+
+
+def _routed_chain(chain: AuthoredRoad, start: int, link_id: int) -> bytes:
+    """Return one authored chain a unit can route over."""
+    raw = bytearray(_encode_link(
+        chain.link, start, node_words=chain.node_words,
+        shape_flags=0x0400 if chain.bridge else 0, link_id=link_id))
+    if raw[0] & 0x80:
+        raise UnsupportedRecord("an authored routed chain left the wide chain subset")
+    struct.pack_into(">H", raw, 14, ROUTED_ATTRIBUTE)
+    nodes = ROUTED_SHAPE_OFFSET + 2 * struct.unpack_from(">H", raw, 6)[0]
+    for index in range(len(chain.link.nodes)):
+        for offset, word in ROUTED_NODE_WORDS:
+            struct.pack_into(">H", raw, nodes + 10 * index + offset, word)
+    return bytes(raw)
+
+
+def _routed_parcel(slot: bytes, chains: list[AuthoredRoad], intersections: int,
+                   link_ids: dict[tuple[str, str], int], region_ordinal: int) -> bytes:
+    """Return one parcel slot whose chains carry a routed network."""
+    if len(slot) < 44:
+        raise RecordFormatError("truncated source parcel header")
+    head, = struct.unpack_from(">H", slot)
+    head *= 2
+    if not 44 <= head <= len(slot):
+        raise RecordFormatError("invalid source parcel header size")
+    classes = slot[head + 4]
+    if not 1 <= classes <= 16:
+        raise UnsupportedRecord("source parcel declares %d display classes" % classes)
+    regions, = struct.unpack_from(">H", slot, 34)
+    if regions != 1:
+        raise UnsupportedRecord("the routed writer needs one route-region row per parcel")
+    ordinal, = struct.unpack_from(">H", slot, 38)
+    if ordinal != region_ordinal:
+        raise RecordFormatError(
+            "the display parcel names route region %d, not %d" % (ordinal, region_ordinal))
+    table = 36 + regions * 4
+    if table + 8 > head:
+        raise RecordFormatError("invalid source parcel frame record address")
+    header = bytearray(slot[:head])
+    struct.pack_into(">IH", header, 28, *FRAME_ABSENT)
+    size = head - table
+    header[table:] = struct.pack(">IH", *FRAME_ABSENT) * (size // 6) + bytes(size % 6)
+    groups: dict[int, list[AuthoredRoad]] = defaultdict(list)
+    for chain in chains:
+        groups[chain.display_class].append(chain)
+    beds = road_classes(slot)[1]
+    road = bytearray(struct.pack(">HHBBH", (8 + 4 * classes) // 2, intersections,
+                                 classes, 0, 0x0400))
+    road += b"\xff\xff\x00\x00" * classes
+    for display_class in range(classes):
+        authored = groups.get(display_class)
+        if not authored:
+            continue
+        if display_class >= len(beds):
+            raise UnsupportedRecord("source parcel lacks the authored display class")
+        scale, = struct.unpack_from(">H", slot, beds[display_class].start)
+        if scale != ROUTED_SCALE:
+            raise UnsupportedRecord(
+                "the template display class carries scale word %04X, not the verified %04X"
+                % (scale, ROUTED_SCALE))
+        struct.pack_into(">HH", road, 8 + 4 * display_class, len(road) // 2, len(authored))
+        road += struct.pack(">H", scale)
+        for chain in authored:
+            try:
+                number = link_ids[chain.ends]
+            except KeyError:
+                raise RecordFormatError(
+                    "no authored link id for the chain %r" % (chain.ends,)) from None
+            road += _routed_chain(chain, len(road), number)
+    if len(road) // 2 > 0xFFFF:
+        raise UnsupportedRecord("the generated routed road frame is too large")
+    struct.pack_into(">IH", header, table, head // 2, len(road) // 2)
+    result = bytes(header + road)
+    return result + bytes(-len(result) % 32)
+
+
+def author_routed_parcels(roads: list[SourceRoad], grid: IndexGrid,
+                          footprints: list[Footprint], slots: list[bytes],
+                          link_ids: dict[tuple[str, str], int], *,
+                          region_ordinal: int) -> tuple[list[bytes], int, list[dict]]:
+    """Author both display slots of a routed network on their two footprints.
+
+    The parcels keep the source geography, the display-class count and the
+    route-region row they name; every chain in them is authored, carries
+    its cost record's link id and the words a unit follows when it routes.
+    """
+    if len(footprints) != 2 or len(slots) != 2:
+        raise RecordFormatError("the routed display writer needs exactly two footprints")
+    compiled, intersections, shared = _road_records(roads, grid, footprints, False)
+    expected = [
+        {
+            "coordinates": [region.project(p, grid) for p in road.link.polyline()],
+            "road_type": road.link.road_type, "shape_flags": int(road.bridge), "ends": road.ends,
+        }
+        for region, chains in zip(footprints, compiled) for road in chains
+    ]
+    frames = [_routed_parcel(slot, chains, total, link_ids, region_ordinal)
+              for slot, chains, total in zip(slots, compiled, intersections)]
+    return frames, shared, expected

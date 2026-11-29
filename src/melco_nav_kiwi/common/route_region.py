@@ -127,6 +127,8 @@ class Cost:
     forward: bool
     reverse: bool
     node: int
+    metres: int
+    upper_levels: int = 0
 
     @property
     def last_id(self) -> int:
@@ -135,26 +137,47 @@ class Cost:
 
 @dataclass(frozen=True)
 class Link:
+    """One directed row of a route node.
+
+    ``position`` is the row's byte offset inside the region frame, so a
+    caller can patch the row in place without re-deriving the layout;
+    ``dvd_route`` builds these without it.
+    """
+
     node: int
     slot: int
     target: int
     region: int
     cost: int
     reverse: bool
+    position: int = 0
 
 
 @dataclass(frozen=True)
 class UpperNode:
     node: int
     links: tuple[int, ...]
+    position: int
+    adjacent: int
+    explicit: bool
 
 
 @dataclass(frozen=True)
 class Node:
+    """One route node and where its link block lives.
+
+    ``links`` is the stored degree, ``offset`` the block's byte offset in
+    the links frame and ``regulations`` the number of two-byte regulation
+    rows that follow the rows.  Both offsets are zero for a frame a caller
+    assembled itself.
+    """
+
     links: int
     boundary: bool
     upper: tuple[UpperNode, ...]
     opaque_tail: int
+    offset: int = 0
+    regulations: int = 0
 
 
 @dataclass(frozen=True)
@@ -188,7 +211,12 @@ def _coordinates(data: bytes, count: int) -> tuple[tuple[int, int], ...]:
     return tuple(result)
 
 
-def _frames(data: bytes, key: RegionKey) -> dict[str, bytes]:
+def _frames(data: bytes, key: RegionKey, starts: dict[str, int] | None = None) -> dict[str, bytes]:
+    """Return one region frame's subframes, optionally with their offsets.
+
+    ``starts`` is filled with each present subframe's byte offset inside
+    the region frame, which is what a caller needs to patch a row in place.
+    """
     _need(len(data) >= 94, "truncated route distribution header")
     header, ordinal = unpack_from(">HH", data)
     if header != 47:
@@ -204,6 +232,8 @@ def _frames(data: bytes, key: RegionKey) -> dict[str, bytes]:
         start, end = offset * 2, (offset + length) * 2
         _need(94 <= start < end <= len(data), f"route frame {name} exceeds its allocation")
         frames[name] = data[start:end]
+        if starts is not None:
+            starts[name] = start
         ranges.append((start, end, name))
     ranges.sort()
     _need(all(a[1] <= b[0] for a, b in zip(ranges, ranges[1:])), "overlapping route subframes")
@@ -219,10 +249,11 @@ def _costs(data: bytes, nodes: int) -> tuple[Cost, ...]:
     result = []
     at = 6
     for i in range(timed + untimed):
-        number, diff, _, attr, _, node = unpack_from(">I5H", data, at)
+        number, diff, upper, attr, metres, node = unpack_from(">I5H", data, at)
         _need(node < nodes, f"cost {i} has invalid endpoint node {node}")
         _need((number & 0x3FFFFFFF) + diff <= 0x3FFFFFFF, f"cost {i} link span exceeds its ID space")
-        result.append(Cost(number, diff, bool(attr & 0x8000), bool(attr & 0x4000), node))
+        result.append(Cost(number, diff, bool(attr & 0x8000), bool(attr & 0x4000),
+                           node, metres, upper >> 13))
         at += 16 if i < timed else 14
     return tuple(result)
 
@@ -232,23 +263,26 @@ def _upper(frames: dict[str, bytes], first: int, count: int, node: int) -> tuple
     _need(4 + (first + count) * 6 <= len(data), f"node {node} has an invalid upper-node range")
     result = []
     for i in range(count):
-        flags, upper, at = unpack_from(">3H", data, 4 + (first + i) * 6)
+        position = 4 + (first + i) * 6
+        flags, upper, at = unpack_from(">3H", data, position)
         _need(bool(flags & 0x800) == (i == count - 1), f"node {node} upper-node group has an invalid end flag")
         adjacent = (flags >> 12) + 1
         slots = []
-        if flags & 0x400 and adjacent < 16:
+        explicit = bool(flags & 0x400)
+        if explicit and adjacent < 16:
             mapping = frames.get("upper_links", b"")
             _need(2 * (at + (adjacent + 3) // 4) <= len(mapping),
                   f"node {node} has an invalid upper-link slice")
             for j in range(adjacent):
                 slot = (word(mapping, 2 * (at + j // 4)) >> (4 * (j % 4))) & 15
                 slots.append(slot)
-        result.append(UpperNode(upper, tuple(slots)))
+        result.append(UpperNode(upper, tuple(slots), position, adjacent, explicit))
     return tuple(result)
 
 
 def decode_route_frame(data: bytes, key: RegionKey) -> RouteFrame:
-    frames = _frames(data, key)
+    starts: dict[str, int] = {}
+    frames = _frames(data, key, starts)
     sizes = {k: len(v) for k, v in frames.items()}
     if not {"nodes", "links", "costs"} & frames.keys():
         return RouteFrame(key, sizes, (), (), (), ())
@@ -293,14 +327,68 @@ def decode_route_frame(data: bytes, key: RegionKey) -> RouteFrame:
             if region == key[1]:
                 _need(neighbor < count, f"node {i} link {slot} references missing local node {neighbor}")
                 _need(costs[cost].node in (i, neighbor), f"node {i} link {slot} cost has an unrelated endpoint")
-            edges.append(Link(i, slot, neighbor, region, cost, bool(direction & 0x2000)))
+            edges.append(Link(i, slot, neighbor, region, cost, bool(direction & 0x2000),
+                               starts["links"] + at - width))
         for _ in range(regs):
             selectors = links[at]
             _need(all(n == 15 or n < degree for n in (selectors >> 4, selectors & 15)),
                   f"node {i} regulation uses a missing link ordinal")
             at += 2
         parents = _upper(frames, word(links, at), upper, i) if upper else ()
-        result.append(Node(degree, boundary, parents, end - at - 2 * bool(upper)))
+        result.append(Node(degree, boundary, parents, end - at - 2 * bool(upper),
+                           offsets[i], regs))
     _need(sum(n.links for n in result) == directed, "route link counts disagree with the node header")
     return RouteFrame(key, sizes, tuple(result), tuple(edges), costs,
                       _coordinates(frames.get("coordinates", b""), count))
+
+
+def shortest_route(frame: RouteFrame, start: int, goal: int) -> dict | None:
+    """Return the cheapest permitted route between two node ordinals.
+
+    An edge costs the length its cost record carries, in metres, and a row
+    is usable only when its record allows that direction: the row that
+    follows the display shape needs the forward bit, the row flagged as
+    its reverse the reverse bit.  Ties break on the node ordinal, so a
+    rebuilt frame always answers the same way.
+    """
+    from heapq import heappop, heappush
+
+    if not (0 <= start < len(frame.nodes) and 0 <= goal < len(frame.nodes)):
+        raise RecordFormatError("a route endpoint is outside the node frame")
+    graph: dict[int, list[tuple[int, int]]] = {}
+    for row in frame.links:
+        if row.region != frame.key[1]:
+            continue
+        cost = frame.costs[row.cost]
+        if cost.reverse if row.reverse else cost.forward:
+            graph.setdefault(row.node, []).append((row.target, row.cost))
+    best = {start: 0}
+    came: dict[int, tuple[int, int]] = {}
+    queue = [(0, start)]
+    while queue:
+        distance, node = heappop(queue)
+        if node == goal:
+            break
+        if distance > best.get(node, distance):
+            continue
+        for target, ordinal in graph.get(node, ()):
+            step = distance + frame.costs[ordinal].metres
+            if step < best.get(target, step + 1):
+                best[target] = step
+                came[target] = (node, ordinal)
+                heappush(queue, (step, target))
+    if goal not in best:
+        return None
+    ordinals, nodes, node = [], [goal], goal
+    while node != start:
+        node, ordinal = came[node]
+        ordinals.append(ordinal)
+        nodes.append(node)
+    ordinals.reverse()
+    nodes.reverse()
+    return {
+        "metres": best[goal],
+        "cost_ordinals": ordinals,
+        "ids": [frame.costs[ordinal].id for ordinal in ordinals],
+        "nodes": nodes,
+    }

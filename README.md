@@ -9,7 +9,9 @@ The `melco-nav-kiwi` command identifies a disc image,
 reads a byte range of a logical map file — either from a runtime DVD or
 from the install volumes of an MMM+ disc set — and generates an offline
 parcel demo. It can also rebuild an MMM+ installation ISO from
-user-supplied media with its file contents preserved.
+user-supplied media with its file contents preserved, and build a routed
+MMM+ installation pair, with a detour variant, from one OpenStreetMap
+file.
 
 | Profile | Identified loader targets | Map source |
 | --- | --- | --- |
@@ -205,7 +207,9 @@ same edge-node ID. The command locates the two parcels from the input
 coordinates, replaces their detailed map frames, and verifies the
 geometry and node graph through `export-roads` before publishing both
 ISOs. Add `--preserve-layout` to reuse existing optical extents when
-the changed files fit.
+the changed files fit. That path keeps the install manifest at the size
+its extent declares by adding or dropping only trailing line endings, and
+refuses a rewrite whose records need more room.
 
 The command uses an existing install pair as a template. It authors
 two detailed display parcels. The template supplies the coarse map and
@@ -372,6 +376,125 @@ The rebuilt pair passed a fresh CU-P2006 install and cold boot. The
 stock boundary route matched its control run. The connector test
 stalled during destination selection and guidance calculation.
 
+## Build a routed MMM+ installation pair from OpenStreetMap
+
+`build-osm-install` compiles one `.osm` file into two complete MMM+
+installation pairs. The normal pair carries the whole input network; the
+detour pair carries the same network with one connection removed. Each
+pair replaces one level-1 route region and the two display parcels that
+share its seam, repairs the boundary rows that pointed into the replaced
+region, and leaves the rest of the template map as it was.
+
+```sh
+melco-nav-kiwi build-osm-install template/disc1.iso template/disc2.iso \
+  --osm fixtures/two-path.osm --out out/routed --preserve-layout
+```
+
+That writes `out/routed/normal/disc1.iso`, `out/routed/normal/disc2.iso`
+and the same two names under `out/routed/detour/`, plus `build.json`. The
+command refuses an existing output directory and needs a template pair
+whose two discs the installer reads as disc 1 and disc 2.
+
+The input is ordinary OSM XML with invented coordinates in the example
+below. Ways are split at any node another way also uses, so a shared node
+id is a junction; endpoints become the route nodes, ordered by their
+numeric id.
+
+```xml
+<osm version="0.6">
+  <node id="1" lat="0.0090" lon="0.0080"/>
+  <node id="2" lat="0.0120" lon="0.0080"/>
+  <node id="3" lat="0.0140" lon="0.0080"/>
+  <node id="4" lat="0.0130" lon="0.0130"/>
+  <node id="5" lat="0.0160" lon="0.0080"/>
+  <node id="6" lat="0.0190" lon="0.0080"/>
+  <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/></way>
+  <way id="11"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>
+  <way id="12"><nd ref="3"/><nd ref="5"/><tag k="highway" v="primary"/></way>
+  <way id="13"><nd ref="2"/><nd ref="4"/><tag k="highway" v="primary"/></way>
+  <way id="14"><nd ref="4"/><nd ref="5"/><tag k="highway" v="primary"/></way>
+  <way id="15"><nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/></way>
+</osm>
+```
+
+`highway=motorway`, `motorway_link`, `trunk`, `trunk_link`, `primary` and
+`primary_link` map to road type 4, the one class whose routed encoding a
+unit has accepted. Any other value is reported and skipped. `oneway`
+selects which way round a link may be travelled; `access=no`,
+`motor_vehicle=no`, a roundabout without an explicit `oneway`, a layer
+conflict at a shared node and an OSM restriction relation are reported as
+unsupported and stop the command before any media is written, because
+each could change the graph. Everything else is reported with the tag it
+came from and carries on. The [input page](docs/spec/mmm-plus-hdd/osm-input.md)
+lists every diagnostic.
+
+The display footprint comes from the input extent: exactly two parcels
+must share a seam inside one level-1 region, or the command reports how
+many it found and writes nothing. `--region LEVEL ORDINAL` names the
+region instead of deriving it. `--drop-way ID` selects the connection the
+detour pair removes; without it the command removes the highest-numbered
+way on the cheapest route whose removal still leaves a route, so the same
+input always yields the same detour. A named way is refused unless it lies
+on that route and its removal leaves a route between the dead ends.
+
+Replacing a region leaves boundary rows in the neighbouring regions that
+name nodes the new frame no longer has. The command removes those rows and
+adjusts the nodes that owned them, so a peer's road now ends at the peer.
+The [boundary repair](docs/spec/mmm-plus-hdd/routing.md#boundary-rows-after-a-replacement)
+lists the fields it rewrites.
+
+Before either image is written, the composed route target — the
+replacement frame plus every repair — is run through the region validator,
+and an issue stops the build. Before either pair is published the command
+reopens it and checks the route region bytes, both display slots, the seam
+junction count and the cheapest route. It also walks the input graph a
+second time, compares each build's way sequence with that walk, and
+compares the two builds with each other, so a disagreement between what
+was authored and what the media carries stops the build. `build.json`
+records what each variant carries: the authored link ids and their
+lengths, the node order, the expected way sequence, the route the media
+carries, the boundary rows the repair removed, the validator result, and
+the way-sequence comparison between the two builds.
+
+One invocation replaces one level-1 region and the two display parcels that
+share its seam, and removes the boundary rows that pointed into the replaced
+region. A fully generated region, the MMM runtime DVD form and a verified
+one-way remain open; [the routed authoring notes](docs/spec/mmm-plus-hdd/routing.md)
+list what is still unknown.
+
+## Give a generated route region a level-2 network
+
+```sh
+melco-nav-kiwi add-route-upper-level REGION.KWI REGION.out.KWI [--region 1 0]
+```
+
+For a `REGION.KWI` whose level-1 region carries a network covering a whole
+generated area, as a greenfield payload's does:
+
+* the level-2 parent becomes a mirror of that network;
+* every level-1 node gets an implicit upper-node row naming its twin;
+* both regions are re-laid as cell-aligned square blocks of standard
+  cells, with coordinate grids that match.
+
+CU-P2006 needs all three to plan, draw and re-plan a long route. The rules
+and their guest evidence are in [how Navi reads the
+grid](docs/spec/common/routing.md#how-cu-p2006-navi-reads-the-grid) and
+[a generated region](docs/spec/mmm-plus-hdd/routing.md#a-generated-region-with-its-own-bounds).
+The command prints what it wrote: bounds, cell counts, node and link
+counts, and moved sibling regions. It refuses a region that already has
+upper rows, a non-empty sibling region, or an extent larger than 7 × 7
+cells.
+
+## Link parcel boundary nodes
+
+`melco_nav_kiwi.common.parcel_boundaries.link_boundaries` takes every
+built parcel of one level, keyed by `(row, column)`. It points each chain
+end on a parcel edge at its partner in the adjacent parcel, together with
+that parcel's direction. Factory media carry these references, and
+CU-P2006 needs them to build guidance across parcels. Only the 4-byte node
+words change, and a second run changes nothing. Generators call it after
+building a level ([boundary nodes](docs/spec/mmm-plus-hdd/parcels.md#boundary-nodes)).
+
 ## Tests
 
 ```
@@ -386,9 +509,11 @@ across allocation extents, an assembled range across a volume and a disc
 boundary, the install script's record grammar and checksum, a missing
 volume, a mismatched companion manifest, a damaged volume, source-image
 protection for the primary and a companion image, the parcel round trip,
-the decoded edit, the demo command and rebuilding a generated installation
-image. The authoring integration test runs when macOS `hdiutil` is
-available. No disc image is needed.
+the decoded edit, the demo command, rebuilding a generated installation
+image, the OpenStreetMap reader and its diagnostics, the route-region
+writer's encodings and refusals, and the decisions the install-pair
+command makes before it writes media. The authoring integration test runs
+when macOS `hdiutil` is available. No disc image is needed.
 
 Set `MELCO_NAV_KIWI_IMAGES` to a list of local image paths separated by the
 platform path separator to add read-only checks against privately supplied

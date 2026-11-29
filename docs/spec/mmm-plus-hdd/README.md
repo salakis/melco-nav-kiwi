@@ -1,7 +1,14 @@
 # MMM+ HDD installation
 
 The [two-parcel display writer](display-map.md) uses an existing install
-pair to package a small authored road network.
+pair to package a small authored road network, and
+[`build-osm-install`](osm-input.md) compiles an OpenStreetMap file into a
+routed region and a normal and detour install pair, repairing the
+[boundary rows](routing.md#boundary-rows-after-a-replacement) its
+replacement invalidates. [What a generated map needs at
+runtime](greenfield-runtime.md) covers the coverage record, zone tables,
+address search and area generalization that a map without stock records
+needs on the CU-P2006.
 
 CU-P2006 uses install DVDs with compressed volumes under `MAP/`. The
 installed files form the guest's runtime map, so a byte of an installed

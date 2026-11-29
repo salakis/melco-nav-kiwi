@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Sequence
 
 from . import __version__
 from .branch_edit import COMMAND as ADD_BRANCH, add_branch, show_branch
+from .build_osm import COMMAND as BUILD_OSM_INSTALL, build_osm_install
 from .connector_edit import COMMAND as ADD_CONNECTOR, add_route_connector
 from .common import MediaError
 from .common.parcel_index import ParcelSelector
@@ -36,6 +37,7 @@ from .route_readback import read_route_frame, walk as read_walk
 from .route_validate import COMMAND as VALIDATE_ROUTE_REGION, validate_route_region
 
 READ_ROUTE_FRAME = "read-route-frame"
+ADD_ROUTE_UPPER_LEVEL = "add-route-upper-level"
 
 EXIT_OK = 0
 EXIT_IMAGE_FAILED = 1
@@ -236,6 +238,46 @@ def build_parser() -> argparse.ArgumentParser:
     route.add_argument("--display-tolerance", type=float, default=30.0, metavar="METRES",
                        help="maximum distance between a chain end and its route node")
 
+    upper = commands.add_parser(
+        ADD_ROUTE_UPPER_LEVEL,
+        help="give a generated level-1 route region a mirrored level-2 network",
+        description=(
+            "Read a REGION.KWI whose level-1 region carries a generated network, write "
+            "its level-2 parent as a mirror of that network with upper-node rows on "
+            "level 1, and lay both regions out as cell-aligned square blocks of standard "
+            "cells with matching coordinate grids."
+        ),
+    )
+    upper.add_argument("source", metavar="REGION.KWI")
+    upper.add_argument("output", metavar="OUT")
+    upper.add_argument("--region", type=int, nargs=2, default=(1, 0), metavar=("LEVEL", "ORDINAL"),
+                       help="level-1 region that carries the network (default 1 0)")
+
+    osm_install = commands.add_parser(
+        BUILD_OSM_INSTALL,
+        help="build a routed MMM+ install pair, and its detour, from OSM XML",
+        description=(
+            "Replace one level-1 route region and the two display parcels it covers "
+            "with a network compiled from OSM XML, write the normal pair and a detour "
+            "pair with one connection removed, reopen both pairs and check their "
+            "geometry, seam and route."
+        ),
+    )
+    osm_install.add_argument("first", metavar="IMAGE")
+    osm_install.add_argument("second", metavar="IMAGE")
+    osm_install.add_argument("--osm", metavar="FILE", required=True,
+                             help="OpenStreetMap XML input")
+    osm_install.add_argument("--out", metavar="DIR", required=True,
+                             help="new directory for both installation pairs")
+    osm_install.add_argument("--region", type=int, nargs=2, metavar=("LEVEL", "ORDINAL"),
+                             help=("route region to replace instead of the one the authored "
+                                   "extent selects"))
+    osm_install.add_argument("--drop-way", type=int, metavar="ID",
+                             help="way the detour variant removes")
+    osm_install.add_argument("--preserve-layout", action="store_true",
+                             help=("copy optical extents in place when the updated volumes "
+                                   "fit"))
+
     demo = commands.add_parser(
         "demo",
         help="generate a synthetic parcel, edit it and render both views",
@@ -407,6 +449,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return EXIT_IMAGE_FAILED
         print(json.dumps(report, indent=2))
         return EXIT_OK
+    if args.command == BUILD_OSM_INSTALL:
+        try:
+            report = build_osm_install(
+                args.first, args.second, args.osm, args.out,
+                region=None if args.region is None else tuple(args.region),
+                drop_way=args.drop_way, preserve_layout=args.preserve_layout,
+            )
+        except (OSError, MediaError) as error:
+            _diagnose(args.first, error)
+            return EXIT_IMAGE_FAILED
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
     if args.command == BUILD_DISPLAY_DVD:
         if not args.dry_run and not args.out:
             parser.error("build-display-dvd needs --out unless --dry-run is given")
@@ -434,6 +488,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             _diagnose(args.image, error)
             return EXIT_IMAGE_FAILED
         print(json.dumps(report, indent=2))
+        return EXIT_OK
+    if args.command == ADD_ROUTE_UPPER_LEVEL:
+        from dataclasses import asdict
+        from pathlib import Path
+        from .common.route_upper import add_upper_level
+        try:
+            data, report = add_upper_level(Path(args.source).read_bytes(), tuple(args.region))
+        except (OSError, MediaError) as error:
+            _diagnose(args.source, error)
+            return EXIT_IMAGE_FAILED
+        Path(args.output).write_bytes(data)
+        print(json.dumps(asdict(report), indent=2))
         return EXIT_OK
     if args.command == VALIDATE_ROUTE_REGION:
         try:

@@ -16,7 +16,9 @@ The current samples come from Volvo RTI MMM and MMM+.
 | [NA VNS DVD routing](mmm-dvd/routing.md) | The extended region table, the narrow and wide header forms, and the read-only CU-P28 route across a display-parcel seam |
 | [Guest cold-boot gates](mmm-dvd/guest-gates.md) | The two cold boots that close a generated routed fixture, and the MMM+ re-checks after a compiler or display change |
 | [MMM+ HDD installation](mmm-plus-hdd/README.md) | Compressed install volumes, HDD file assembly and the [simple parcel records](mmm-plus-hdd/parcels.md) used by the demo |
-| [MMM+ installed routing](mmm-plus-hdd/routing.md) | The installed region, the generated two-parcel fixture, an appended connector and the boundary trace |
+| [MMM+ installed routing](mmm-plus-hdd/routing.md) | The installed region, the generated two-parcel fixture, an appended connector, the boundary trace and the boundary repair a replaced region needs |
+| [Greenfield runtime on CU-P2006](mmm-plus-hdd/greenfield-runtime.md) | What a fully generated payload needs on the unit: startup, search, areas, street names, routing (standard-cell regions, level 2), guidance across parcel edges, and the stock-versus-generated differential method |
+| [OpenStreetMap input](mmm-plus-hdd/osm-input.md) | The accepted elements and tags, every diagnostic, and what the install-pair command writes |
 | [Two-parcel MMM+ display map](mmm-plus-hdd/display-map.md) | `build-display-map`, the generated parcel records, packaging and readback, and the CU-P2006 check |
 | [Field inventory](field-inventory.md) | One row per field the writers touch, with its sentinel, consumer, support and evidence class |
 | [Record inventory](inventory.md) | Coverage and open questions by record family and profile |

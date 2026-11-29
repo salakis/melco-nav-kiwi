@@ -61,7 +61,21 @@ The existing target sizes and volume layout are reused. Both manifests
 receive the updated checksums. By default the images are remastered
 with their original optical labels and file catalogs. Preserving the
 layout instead requires the changed files to fit their original
-contiguous extents. The complete pair is reopened before publication.
+contiguous extents.
+
+The install manifest is one of those files, and rewriting it can change
+its length by a byte when a volume checksum gains a digit. The in-place
+path therefore keeps the manifest at the size its extent already declares
+(`display_map._fitted`): trailing line endings are added when the rewrite
+is short, and when it is long only the carriage return of a trailing
+`\r\n` pair is dropped, last one first. The stock manifest mixes the two
+endings, and a line reader sees the same records either way, so the
+shortened bytes are parsed again before they are used. A rewrite whose
+records genuinely need more room than the extent has is refused as
+unsupported, with the advice to build without `--preserve-layout`.
+`build-osm-install` shares this path through `display_map._rebuild`.
+
+The complete pair is reopened before publication.
 The writer compares the installed slot and index bytes, then verifies
 the exported shapes, display properties and endpoint groups for the
 generated network.

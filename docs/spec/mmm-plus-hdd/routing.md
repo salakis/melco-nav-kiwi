@@ -193,6 +193,14 @@ that record's two route node coordinates within the tolerance. Chains
 whose spans belong to other regions are counted separately, and chains
 that cover several records are only measured at their outer ends.
 
+The function behind the command also takes a `patches=` overlay of
+`(offset, bytes)` pairs, applied to the route target as it is read, so a
+caller can check the image it is about to write rather than the one still
+on disc. The install-pair build validates the replacement region and each
+rewritten peer against the same overlay (`build_osm._gate`). It checks the
+same regions after reopening the mastered pair. A failure in the preflight
+stops mastering for that variant.
+
 Peer discovery uses touching bounds plus region numbers named by the
 stock and candidate links. Incoming links from regions outside the
 discovered peers, references from lower levels, implicit upper-link
@@ -200,3 +208,132 @@ correspondence and proprietary payload contents remain outside this
 check. Optional node suffixes and route extension frames are bounded
 and reported. This command provides an ordinary MMM+ routing check.
 Wide DVD region layouts require separate validation.
+
+## Authoring a region from a network
+
+`build-osm-install` replaces one level-1 region with a frame compiled from
+a road network, and `add-route-connector` works inside a stock one. The
+authoring subset writes four of the fourteen subframes and drops the
+rest, because the upper-level, traffic and extension tables it would
+otherwise carry still describe the stock graph.
+
+| Frame entry | Authored content |
+| --- | --- |
+| Nodes | Header `9` in SW, then the node count, the directed row count and one rank. The single ten-byte rank row is `(node count, 0, directed rows, FC30, 7)`; the last two words keep the values every sampled region carries and their roles are unknown. Then six-byte node records: count minus one in bits 24–21 and the node's link-block offset in SW in bits 17–0. A node stores exactly that many rows, so its block has no unused slot to skip. |
+| Directed links | Six bytes per row: adjacent node ordinal in bits 12–0 with bit 14 (`4000`) set, the cost ordinal in the next word, then the direction word: `F` in the continuation field (bits 12–9, "none") with the bearing in bits 8–0, plus `2000` on the row that runs against its display shape. The cost field is fifteen bits wide and every sampled ordinal fits in twelve. Bit 14 marks 2.2% of stock rows (`38961` of `1759781`) and is not a boundary marker; its role is unknown, and the writer sets it because the accepted frame carries it on every row. |
+| Costs | Header `3` in SW, the timed count and an untimed count of zero. Each record is the sixteen-byte timed form: absolute link ID, a zero difference, the word `0800`, the access word, the length in metres, the local start node and the length again. |
+| Coordinates | The template's own grid rows are reused; only the sample count and the samples change. One `u32` per node holds the grid row in bits 24–31 and one twelve-bit fraction of that row's width per axis in bits 12–23 and 0–11. One LSB is 1/4096 of the row's width, and a position that does not fit any row is refused. |
+
+The cost access word is the one field whose value a unit has been
+observed to act on. The authoring subset emits `2A14` plus `8000` for
+forward travel and `4000` for reverse travel:
+
+| Direction authored | Access word |
+| --- | --- |
+| both | `EA14` |
+| forward only | `AA14` |
+| reverse only | `6A14` |
+
+`6A14` is the word the verified one-way control ended with when its
+forward bit was cleared, which is why the base is `2A14` and not `0A14`.
+The remaining base bits are inherited from the sampled records and their
+roles are unknown; only bits 15 and 14 are understood.
+
+A region frame the writer produces is otherwise the ordinary one: a
+47-word header whose size, ordinal and practical code come from the
+template, four live entries in table order and zero fill to the
+template's allocation. The region table row is never rewritten, so the
+bounds, the parent, the child range, the DSA and the allocated span stay
+as the stock media had them, and the region ordinal in the frame must
+match the row that points at it.
+
+Three invariants follow from that and are checked:
+
+- the authored network must fit the allocation the template region
+  occupies, or the writer refuses it rather than moving a neighbour;
+- every authored coordinate must fall inside one of the template's
+  coordinate grid rows;
+- the two display parcels must name the same region ordinal the writer
+  replaces, because the parcel's region row is what selects it.
+
+What this subset does not carry, and therefore cannot join: upper-level
+node and link rows, the traffic subframe, the road-reference subframe,
+any of the five extension subframes, and the node suffixes that follow
+the bounded fields. A route that leaves the replaced region, or one that
+relies on a turn restriction, is outside it. Whether a unit accepts a
+region whose upper-level tables are absent rather than empty has only
+been observed for a network that stays inside the region.
+
+## A generated region with its own bounds
+
+The subset above inherits the template's row bounds and grid, which on
+stock media already follow the
+[standard-cell rule](../common/routing.md#how-cu-p2006-navi-reads-the-grid).
+A greenfield payload whose level-1 region covers a whole generated area
+(the Andorra track) has to set both itself.
+`melco_nav_kiwi.common.route_upper.add_upper_level`, also available as
+`melco-nav-kiwi add-route-upper-level REGION.KWI OUT`, does that and adds
+the parent network the planner needs for long routes:
+
+| Step | What is written |
+| --- | --- |
+| Bounds | Level 1 becomes the smallest cell-aligned k × k block of 4800 × 2400 cells around the old row bounds (Andorra: 5 × 5, 38400…62400 × 1219200…1231200). Its level-2 parent becomes the aligned 2 × 2 block of 19200 × 9600 cells from the same corner. |
+| Grids | Both frames get grids of exactly those cells, and every node is re-encoded into its cell. Positions move by at most one grid step: 1/4096 of a cell, about 4 m on level 1. |
+| Level-2 network | The parent frame becomes a mirror of the level-1 graph: same nodes, rows, cost IDs and positions, with the parent's frame ordinal. |
+| Upper-node rows | Each level-1 node: flag bits 29–27 = 1, the two-byte row index after its directed rows and regulations, and the row `[(degree − 1) << 12 | 0x800][own ordinal][FFFF]` (implicit mapping). Every cost record gets `upper_levels` = 1. |
+| Siblings | Empty level-1 regions under the same parent (the dummy `(1,1)` of the generated table) move into a free level-1 cell of the parent. A sibling that carries a network is refused. |
+| Layout | Frames are laid out again in table order and trimmed to their last 32-byte block. Every row's DSA, block count and bounds are rewritten, and the file is padded to whole 2 KiB sectors. Every frame is decoded again before the file is returned. |
+
+Without level 2, Andorra la Vella → Soldeu ends with `Stat(3)`: the
+level-1 expansion runs 664 iterations and each search pass stops at trace
+line L1041 = FF. With the mirror it calculates. Stock media use sparser
+level-2 networks with their own spans: a level-2 cost span encloses the
+level-1 spans it summarises, and 437 of 879 sampled level-2 costs have a
+non-zero difference. Their upper rows map link slots explicitly. The
+mirror is a working first version, not a copy of that design. The
+automatic `mode 10` re-search every 90 s ends in `Stat(3)` on the stock
+disc as well (stationary emulated vehicle), so it is not a data fault.
+
+## Boundary rows after a replacement
+
+A level-1 region is replaced, not extended, so the nodes the template
+frame carried are gone. A same-level peer whose bounds touch the region's
+can still hold a boundary row — the eight-byte row a boundary node owns,
+whose last word names another region — that names the replaced region's
+ordinal and one of those nodes. That row would send a route into a node
+ordinal the new frame does not have, so `common.route_boundary.detach`
+removes those rows before any image is written.
+
+| Step | What it changes |
+| --- | --- |
+| Row | The named row goes; every row the node keeps stays byte-identical, so its block still holds exactly the number of rows its record declares. |
+| Degree | Node record bits 24–21 drop by the number of rows removed. That field stores the count minus one. |
+| Directed counts | The node header's word at +4 and the rank row's directed count at +12 drop by the same number. A peer with more than one rank is refused. |
+| Regulation entries | A two-byte entry whose selector byte names a removed slot is dropped whole, and the selectors above it shift down one. The second byte is copied, never read. |
+| Explicit upper-link mapping | Each removed lower slot becomes `F`, and each surviving lower slot shifts down by the number of removals before it. A changed slice is appended and its word offset is written in the upper-node row. Shared slices keep their original bytes. |
+| Implicit upper-link mapping | The old lower slot matches the ancestor slot if the cost's upper-level range reaches that tier. If removal changes those associations, write explicit selectors and set bit 10 of the upper-node flags word. An unspecified ancestor degree is refused. |
+| Offsets and packing | Each node's link-block offset in bits 17–0 is rewritten to where its block now starts, and `common.route_author.pack_frame` repacks the frame inside its original allocation, so the region that follows never moves. |
+
+Cost records, coordinates and the region table row are not touched. The
+validator keys a boundary join on the boundary node's coordinate, the cost
+ID, its difference and the direction (`route_validate._boundary_index`),
+so moving a coordinate or a cost would break a join the peer still needs.
+
+Measured on the template pair: the probe region leaves 118 such rows from
+four of its eight bounds-touching peers, naming 102 distinct stock node
+ordinals. The repair removed those 118 rows from 118 nodes and dropped 36
+regulation entries. The same build rewrote 30 explicit mapping rows and
+materialized 14 implicit mapping rows across the repaired peers. The
+validator reported no issues in the authored region or any of the four
+peers before mastering and on optical readback.
+
+A peer's road now dead-ends at the peer. The replaced region no longer
+describes that ground, so the removed row has nowhere to lead. Marking it
+erased instead — bit 15 of its first word, which the reader already skips
+— would be honoured, but no stock row uses that marker (0 of 1,759,781
+sampled rows), so physical removal keeps the format's own convention: a
+node holds exactly its stored number of rows.
+
+The repair runs before the build validates, and its patches are part of
+the overlay the gate reads (see
+[read-only validation](#read-only-validation)).

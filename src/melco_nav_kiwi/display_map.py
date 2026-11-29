@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import re
+
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -72,12 +74,53 @@ def _volumes(discs, manifest, patches):
     return edits
 
 
+def _fitted(disc, script: bytes) -> bytes:
+    """Return the manifest padded to the extent the template already owns.
+
+    A preserved optical layout patches files in place, so the manifest has to
+    keep the size the UDF entry declares.  Only blank line endings are added
+    or dropped, because a manifest record is a line of tab-separated fields
+    and the trailing blank lines carry nothing; a rewrite whose records need
+    more room than the extent has is refused rather than silently dropped.
+    """
+    original = disc.media.read_file(MANIFEST_FILE)
+    body = script
+    if len(body) > len(original):
+        body = _shortened(body, len(original))
+    if len(body) > len(original):
+        raise UnsupportedRecord(
+            "the rewritten install manifest needs %d bytes of a %d byte extent; "
+            "build without --preserve-layout" % (len(body), len(original)))
+    if parse_manifest(body) != parse_manifest(script):
+        raise MediaFormatError("fitting the install manifest changed its records")
+    return body.ljust(len(original), b"\n")
+
+
+def _shortened(script: bytes, limit: int) -> bytes:
+    """Return the manifest with tail carriage returns dropped until it fits.
+
+    The stock script mixes endings: records are separated by a newline and
+    the last few carry a carriage return as well.  A line reader sees the
+    same records either way, so a rewrite that outgrew its extent by a byte
+    or two only loses the carriage return, never a record.
+    """
+    body = script
+    endings = [match.start() for match in re.finditer(rb"\r\n", body)]
+    for at in reversed(endings):
+        if len(body) <= limit:
+            break
+        body = body[:at] + body[at + 1:]
+    return body
+
+
 def _rebuild(discs, manifest, script, edits, paths, preserve_layout):
     for target in manifest.targets:
         updates = {volume.name.upper(): (len(edits[volume.name][2]), word_sum(edits[volume.name][2]))
                    for volume in target.volumes if volume.name in edits}
         if updates:
             script = _updated_script(script, target, target.size, updates)
+    if preserve_layout:
+        script = _fitted(discs[0], script)
     new = parse_manifest(script)
     records = {volume.name: volume for target in new.targets for volume in target.volumes}
     changes = [{MANIFEST_FILE: script} for _ in discs]
