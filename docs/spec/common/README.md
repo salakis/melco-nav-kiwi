@@ -4,6 +4,8 @@ See [routing records and display links](routing.md) for the field layout
 of the route graph and its link IDs, and
 [display chain edits](display-edits.md) for what a writer may change in a
 chain and what it has to recompute.
+[What decides what the map shows](generalisation.md) covers scale levels,
+mask bits and how a generator selects places, POIs, roads and areas.
 
 ## Optical media and binary fields
 
