@@ -36,7 +36,9 @@ startup position, lies outside every rectangle.
 
 Stock places the record directly after the distribution header. Its
 +4 equals the header length rounded up to 32 bytes (EU-2250: `0x09DE`,
-80,832; 13 points and 3 rectangles outlining Europe). A generated file
+80,832; 13 points and 3 rectangles outlining Europe). Declare more than the
+authored extent: see [Disclaimer timing](#disclaimer-timing) for what
+happens when the map starts outside the record. A generated file
 whose index tables start right after the header can instead append the
 record and point +4 at it. A closed five-point
 ring plus one rectangle around the authored extent is enough.
@@ -330,11 +332,27 @@ tested.
 
 ## Disclaimer timing
 
-Pressing Enter at the disclaimer before Navi has finished its first map
-composition (before about 60 s of guest time in the emulator) can raise
-`HMB_Painter::DoChangeAnim QueueEmpty` as a fatal error. Navi stops and
-the disclaimer stays on screen. Later Enter presses work. Whether stock
-data does the same is not established.
+Pressing Enter at the disclaimer before the first GPS fix can raise
+`HMB_Painter::DoChangeAnim QueueEmpty` as a fatal error when the coverage
+record does not contain the stored startup position. Navi stops and the
+disclaimer stays on screen. Stock data does not do this.
+
+Until the GPS fix the map is centred on the stored position. After each
+map redraw (event 0x1800), MapPanel (0x445294) tests that position with
+0x44A6F8, which returns 3 when the coverage test fails. MapPanel then
+posts event 0x2088 with an invalid position (0x80000000) and requests
+another redraw. Each 0x2088 makes the HMI resend every animation of the
+map screen through `HMB_ScreenPainter::ChangeAnimation` (HMBLib.dll), so
+the loop fills the painter's 16 KiB animation queue. When the queue is
+full, `NBinaryQueue::Push` fails. `HMB_ScreenPainter::Draw` still queues
+its draw request but loses the end marker (`0x10xxxx`) it pushes to the
+animation queue, and logs `HMB_Painter::DrawRequestQueue Full !`.
+`DoChangeAnimations` then empties the queue without finding the marker
+and raises `QueueEmpty`, which is fatal.
+
+Declaring the whole PAR_MNG grid (5.333 to 90.667° N, −36.333 to
+134.333° E) as covered avoids the loop. Outside the authored roads the
+map is drawn empty.
 
 ## Seeing the guest's own log
 
