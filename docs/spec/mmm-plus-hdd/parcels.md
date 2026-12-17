@@ -196,8 +196,8 @@ It names the matching node of the **adjacent** parcel:
 | 20–9 | Chain number of the partner within that display class, in frame order. |
 | 8–0 | Node index of the partner within its chain. |
 
-Evidence: every one of the 84 boundary nodes in five stock Andorra
-level-0 parcels (`alv`, `santjulia`, `ordino`, `pas`, `canillo-mtn`) has a
+Evidence: every one of the 84 boundary nodes in five stock level-0
+parcels of the test country (towns, villages and mountain cells) has a
 valid reference, and its direction matches the edge its coordinate lies
 on. Odd directions (corners) were not seen. Rows grow north and columns
 east in the `PAR_MNG.ME` cell grid, so the partner parcel is
@@ -212,7 +212,7 @@ node's shape coordinate through its node-additional offset and resolves
 the neighbour from the direction. If the reference is `FFF` it returns
 0, the step returns −1 and guidance creation stops at the first parcel
 edge. The route is still drawn, but no guidance point, voice prompt or
-guidance-bar text is produced. A stock run of Andorra la Vella → Soldeu
+guidance-bar text is produced. A stock run from town A to town B
 makes ten passes, one per parcel crossed, each returning 0, then 1.
 
 **Writing them.** A parcel built on its own cannot know its partner, so
@@ -237,11 +237,11 @@ linking runs once every parcel of a level exists.
 A generator calls it after it has built every parcel of a level. Payloads
 built before that can be patched in place by enumerating a level through
 `PAR_MNG.ME`: level-0 rows name their file, and overview parcels live in
-`PARCEL.KWI`. The Andorra build
+`PARCEL.KWI`. The test build
 links 445 of 451 level-0 edge nodes (the other 6 end at an edge without a
 continuation), 66 of 66 at level 1 and 4 of 4 at level 2. With it, the
 stock and generated runs make the same ten passes, and a generated
-Soldeu route draws over every display level.
+route to town B draws over every display level.
 
 ### Node-additional records
 

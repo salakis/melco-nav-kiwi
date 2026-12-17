@@ -17,8 +17,8 @@ from melco_nav_kiwi.common.route_grid import (
 from melco_nav_kiwi.common.route_region import RegionTable, decode_route_frame
 from melco_nav_kiwi.common.route_upper import add_upper_level
 
-ANDORRA = (39592, 1221120, 52128, 1229184)
-"""The generated Andorra level-1 extent (west, south, east, north), 1/8 arc-second."""
+SAMPLE = (39592, 1221120, 52128, 1229184)
+"""A generated level-1 extent (west, south, east, north), 1/8 arc-second."""
 
 POSITIONS = ((43000, 1224000), (44000, 1224500), (51000, 1228000))
 """Three level-1 nodes, (east, north)."""
@@ -47,7 +47,7 @@ def region_file() -> bytes:
     regions = [((6, 0), europe, (0, 0, 1), empty_frame(0)),
                ((4, 0), europe, (0, 0, 1), empty_frame(0)),
                ((2, 0), europe, (0, 0, 2), empty_frame(0)),
-               ((1, 0), ANDORRA, (0, 0, 0), l1_frame(0)),
+               ((1, 0), SAMPLE, (0, 0, 0), l1_frame(0)),
                ((1, 1), (182392, 1536000, 489592, 1689600), (0, 0, 0), empty_frame(1))]
     levels = (6, 4, 2, 1)
     table_at = 512
@@ -77,8 +77,8 @@ def frame_of(data: bytes, key):
 
 
 class AlignedWindowTest(unittest.TestCase):
-    def test_andorra_needs_five_aligned_cells(self):
-        self.assertEqual(aligned_window(ANDORRA, 1), ((38400, 1219200, 62400, 1231200), 5))
+    def test_sample_needs_five_aligned_cells(self):
+        self.assertEqual(aligned_window(SAMPLE, 1), ((38400, 1219200, 62400, 1231200), 5))
 
     def test_level_two_parent_is_two_cells(self):
         self.assertEqual(aligned_window((38400, 1219200, 62400, 1231200), 2),
@@ -95,7 +95,7 @@ class AlignedWindowTest(unittest.TestCase):
         with self.assertRaises(UnsupportedRecord):
             aligned_window((0, 0, 100000, 10), 1)                    # more than 7 x 7 cells
         with self.assertRaises(UnsupportedRecord):
-            aligned_window(ANDORRA, 4)                               # level 4 mapping untraced
+            aligned_window(SAMPLE, 4)                               # level 4 mapping untraced
 
     def test_sign_magnitude_angles(self):
         self.assertEqual(angle_bytes(-1), b"\x80\x00\x01")
@@ -104,12 +104,12 @@ class AlignedWindowTest(unittest.TestCase):
 
 class GridTest(unittest.TestCase):
     def test_template_grid_is_reported(self):
-        problems = grid_problems(l1_frame(0), (1, 0), ANDORRA)
+        problems = grid_problems(l1_frame(0), (1, 0), SAMPLE)
         self.assertTrue(any("multiples" in p for p in problems))
         self.assertTrue(any("standard" in p for p in problems))
 
     def test_regrid_conforms_and_keeps_positions(self):
-        bounds, _ = aligned_window(ANDORRA, 1)
+        bounds, _ = aligned_window(SAMPLE, 1)
         before = decode_route_frame(l1_frame(0), (1, 0)).coordinates
         out = regrid(l1_frame(0), (1, 0), bounds, room=512)
         self.assertEqual(grid_problems(out, (1, 0), bounds), [])

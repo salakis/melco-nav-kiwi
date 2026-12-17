@@ -270,21 +270,21 @@ The subset above inherits the template's row bounds and grid, which on
 stock media already follow the
 [standard-cell rule](../common/routing.md#how-cu-p2006-navi-reads-the-grid).
 A greenfield payload whose level-1 region covers a whole generated area
-(the Andorra track) has to set both itself.
+(the test payload) has to set both itself.
 `melco_nav_kiwi.common.route_upper.add_upper_level`, also available as
 `melco-nav-kiwi add-route-upper-level REGION.KWI OUT`, does that and adds
 the parent network the planner needs for long routes:
 
 | Step | What is written |
 | --- | --- |
-| Bounds | Level 1 becomes the smallest cell-aligned k × k block of 4800 × 2400 cells around the old row bounds (Andorra: 5 × 5, 38400…62400 × 1219200…1231200). Its level-2 parent becomes the aligned 2 × 2 block of 19200 × 9600 cells from the same corner. |
+| Bounds | Level 1 becomes the smallest cell-aligned k × k block of 4800 × 2400 cells around the old row bounds (5 × 5 for the test payload). Its level-2 parent becomes the aligned 2 × 2 block of 19200 × 9600 cells from the same corner. |
 | Grids | Both frames get grids of exactly those cells, and every node is re-encoded into its cell. Positions move by at most one grid step: 1/4096 of a cell, about 4 m on level 1. |
 | Level-2 network | The parent frame becomes a mirror of the level-1 graph: same nodes, rows, cost IDs and positions, with the parent's frame ordinal. |
 | Upper-node rows | Each level-1 node: flag bits 29–27 = 1, the two-byte row index after its directed rows and regulations, and the row `[(degree − 1) << 12 | 0x800][own ordinal][FFFF]` (implicit mapping). Every cost record gets `upper_levels` = 1. |
 | Siblings | Empty level-1 regions under the same parent (the dummy `(1,1)` of the generated table) move into a free level-1 cell of the parent. A sibling that carries a network is refused. |
 | Layout | Frames are laid out again in table order and trimmed to their last 32-byte block. Every row's DSA, block count and bounds are rewritten, and the file is padded to whole 2 KiB sectors. Every frame is decoded again before the file is returned. |
 
-Without level 2, Andorra la Vella → Soldeu ends with `Stat(3)`: the
+Without level 2, a 20 km route across the test payload ends with `Stat(3)`: the
 level-1 expansion runs 664 iterations and each search pass stops at trace
 line L1041 = FF. With the mirror it calculates. Stock media use sparser
 level-2 networks with their own spans: a level-2 cost span encloses the

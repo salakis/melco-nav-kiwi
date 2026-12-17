@@ -23,7 +23,7 @@ route-line conversion):
 So a generated region must be ``k x k`` standard cells whose bounds sit on
 multiples of the cell size, and its grid must declare exactly those cells.
 Stock level-1 regions are 2 x 2 such cells (origins 43200 = 9 x 4800 and
-1224000 = 510 x 2400 in the sampled Andorra region).  The level-2 cell
+1224000 = 510 x 2400 in a sampled region).  The level-2 cell
 (19200 x 9600) is the stock level-2 grid width.  Stock levels 4 and 6 use
 non-square 2 x 1 / 1 x 2 grids whose mapping was not traced, so this module
 refuses them.

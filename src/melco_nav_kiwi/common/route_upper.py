@@ -3,7 +3,7 @@
 """Give a generated level-1 route region a level-2 parent network.
 
 With level 1 alone, CU-P2006 Navi's planner cannot route across a region
-the size of Andorra: the level-1 expansion stops (trace L1041 = FF) and the
+the size of a small country: the level-1 expansion stops (trace L1041 = FF) and the
 calculation ends with ``Stat(3)``.  Stock media route long distances on
 level 2 and above.  This module authors the first version of that hierarchy
 (docs/spec/mmm-plus-hdd/greenfield-runtime.md, "Routing"):

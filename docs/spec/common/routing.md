@@ -306,8 +306,8 @@ of route links back to degrees):
 So a region the firmware can search and draw is **k × k standard cells**
 (latitude extent = longitude extent / 2), its bounds sit on multiples of
 the cell, and its grid declares exactly those cells with matching origins.
-Stock level-1 regions are 2 × 2 such cells (the sampled Andorra region has
-origins 43200 = 9 × 4800 and 1224000 = 510 × 2400). The level-2 standard
+Stock level-1 regions are 2 × 2 such cells (a sampled region has origins
+at 9 × 4800 and 510 × 2400). The level-2 standard
 cell is 19200 × 9600, the stock level-2 grid width. `N = k × 4096` lives in
 a signed 16-bit local coordinate, so k ≤ 7. A region that breaks the rule
 still decodes and still routes, but the nearby-link search finds no link

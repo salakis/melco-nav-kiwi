@@ -3,7 +3,7 @@
 A map built from OpenStreetMap alone, with no stock records, has to
 satisfy more than the readers in this package check. This page lists the
 runtime requirements found on the CU-P2006 (`CUP2006.SHx.ORG_v00002104`)
-with a generated Andorra install. Each was found from a Navi crash or
+with a generated install of a small test country. Each was found from a Navi crash or
 error, confirmed against the EU-2250 stock pair and then fixed in the
 generated files. Addresses refer to `Navi.exe` unless stated.
 
@@ -81,8 +81,8 @@ Each frame's catdata is SELN u32 followed by 24-byte records (SZCD u8,
 DCFN u8, NXKD/NXFN u16, NXST u32, then the 16-character target file,
 for example `IDX\SADSR001.IDX`). `INDEXDAT.KWI` addresses each
 `ZONZSRC` frame by word offset, in the u32 before the
-`IDX\ZONZSRC.IDX` name. Andorra is zone 1 (SZCD 1). Its area and street
-keys use the high byte 2 × zone = `0x02`.
+`IDX\ZONZSRC.IDX` name. The area and street keys of zone *n* (SZCD *n*)
+use the high byte 2 × *n*, so zone 1 uses `0x02`.
 
 ## Address search (`IDX\SADSR001.IDX`, `IDX\SADINF01.IDX`)
 
@@ -99,13 +99,13 @@ units:
 A street record is: BFRL and NFRL (word links), `FGFZ` `FF`, `STFG`
 `3F 00 00`, `STID` u32, `NXKD/NXFN` `0x51`, `NXST` u32 (word offset of
 its first range in SRT1), `NXCT` u32 (range count), then `LGNO` and the
-name, padded to even. Alternative readings of a street (`MERITXELL,AV.`
-for `AVINGUDA MERITXELL`) are separate records with the same `STID`,
+name, padded to even. Alternative readings of a street (`MAJOR,AV.`
+for `AVENUE MAJOR`) are separate records with the same `STID`,
 `NXST` and `NXCT`. A city record is: BFRL and NFRL, `ARCD`, `MXKY` u32,
 `FGFZ` `FF`, the key (length + Latin-1 characters), `STFG` `0x27`,
 `NXKD/NXFN` `0x41`, `NXST` u32 and `RLXY` (`0x60` + 3-byte latitude +
 3-byte longitude in 1/8″). Article names are filed twice, for example
-`LA MASSANA` and `MASSANA,LA`.
+`LA VILLE` and `VILLE,LA`.
 
 A range record is 18 bytes: BFRL, NFRL, `POIO` u32 (word offset of the
 target in the `SADINF01` data frame), `POIC` u16 = 1, `FGSA`, `STAD`
@@ -125,7 +125,7 @@ SADSR001 city layer byte for byte and the street layers node for node:
   Latin-1 bytes.
 * A node's children group its records by the folded next character.
   Every literal character in a group is a choice that leads to the same
-  child (`ESCA` and `ESCÀ`), except at the root, which offers only the
+  child (`CASA` and `CASÀ`), except at the root, which offers only the
   plain letter.
 * A node that becomes unique (count 1 under a parent with at least two
   records) gets one more character level if its parent has two or more
@@ -147,12 +147,11 @@ pipeline's `SADINF01.IDX`, and one new no-number target per street
 without numbers, placed at the street's midpoint with the nearest
 emitted link ID. On the unit this gives
 Country → City → Street → Number and Information with the OSM
-coordinates (Avinguda Meritxell 21 reads 42°30′28″N 1°31′27″E, OSM node
-5755722721).
+coordinates: a house number reads the position of its OSM node.
 
 ## Background areas at level 0
 
-The stock Andorra level-0 parcels carry only built-up areas (kind
+The stock level-0 parcels of the test country carry only built-up areas (kind
 `0x140`): one or two coarse outlines per parcel with 14 to 74 vertices,
 an occasional park, rivers as lines, and no forest, scrub or rock
 polygons. Mountain cells without built-up land have no parcel. A direct
@@ -194,22 +193,22 @@ The cursor bar takes the street and settlement from the parcel's
 guidance frame, not from the road chains. The generator joins every
 chain to its OSM edge through the chain's link ID and writes one basic
 record per chain start, with the road-name table `r<TAB>REF`,
-`s<TAB>STREET`, `8<TAB>SETTLEMENT` and `0<TAB>AND<TAB>ANDORRA`. It
+`s<TAB>STREET`, `8<TAB>SETTLEMENT` and `0<TAB>CC<TAB>COUNTRY` (ISO code and name). It
 also sets node-additional `0x2000` offsets and flag `0x0080`. The
 guidance frame follows the main part at a 32-byte boundary, located by
 header +28 (DSA) and +32 (32-byte block count). The slot's basic size
 covers the main part only. Because the road frame grows, every slot's
 leading word (the previous slot's road-frame end in SW) is recomputed.
-On the unit the cursor bar then reads, for example, `CARRER DE LA VALL,
-ANDORRA LA VELLA`.
+On the unit the cursor bar then reads `STREET, SETTLEMENT`.
 
 ## Routing
 
-The generated `REGION.KWI` carries one level-1 Andorra route region
+The generated `REGION.KWI` carries one level-1 route region
 (4,077 nodes, 9,556 directed links, 4,778 cost records). Its cost link IDs
 cover 4,996 of the 5,033 display link IDs. On the unit, with level 1
 alone, a short route (about 100 m) calculates (`OnRouteCalcStatEvent
-Stat(2)`, "Indicated route"). Andorra la Vella → Soldeu fails with
+Stat(2)`, "Indicated route"). A route from town A to town B, about 20 km
+away, fails with
 `Stat(3)` and "There is a problem with the route calculation".
 
 The planner keeps a line-numbered trace that never reaches the debug
@@ -228,12 +227,12 @@ Two rules fix long routes, and both are now part of the package:
    region row's bounds, one scale for both axes and a cell-aligned origin
    ([how Navi reads the grid](../common/routing.md#how-cu-p2006-navi-reads-the-grid)).
    Level 1 becomes the smallest aligned k × k block of 4800 × 2400 cells
-   (Andorra: 5 × 5) and level 2 an aligned 2 × 2 block of 19200 × 9600
+   (5 × 5 for the test payload) and level 2 an aligned 2 × 2 block of 19200 × 9600
    cells. Both grids declare exactly those cells.
 
 `melco-nav-kiwi add-route-upper-level IN OUT`
 (`melco_nav_kiwi.common.route_upper`, `common.route_grid`) writes both.
-Its output for the Andorra payload is byte-identical to the REGION.KWI
+Its output for the test payload is byte-identical to the REGION.KWI
 verified on the unit.
 
 ### How the routing rules were found
@@ -245,7 +244,7 @@ key script with the same hooks ([method](#differential-method)):
 * Route items. The map receives a route through
   `MPR_RouteData::SetRouteData` (0x4B62B8). Hooks at 0x4B6502 (item
   coordinates in 1/1000″), 0x4B651E and 0x4B6528 list each item. Stock
-  Soldeu gives 89 items from the car (1.5208° E, 42.5069° N) to Soldeu.
+  gives 89 items from the car to town B.
   With the mirror alone, the generated route came as **one** item of 541
   links: the search had climbed to level 2 at the start node. Nothing
   was drawn, because `MPR_RouteArwMakeThread::RouteArwMake` (0x517014)
@@ -258,7 +257,7 @@ key script with the same hooks ([method](#differential-method)):
 * With a centred 4 × 4 window, the search found 50 candidates, but every
   route item came back shifted by +0.092° / +0.047°: 2664 units, the
   window's west edge modulo 4800. Aligning the window to cell multiples
-  gave 242 items from the car to Soldeu, and the route draws at every
+  gave 242 items from the car to town B, and the route draws at every
   scale. An 8 × 8 level-2 grid under the template's Europe-sized bounds
   gives N ≈ 105000, which overflows 16 bits and breaks even the first
   calculation.
@@ -268,8 +267,8 @@ key script with the same hooks ([method](#differential-method)):
 
 ### Guidance creation across parcel edges
 
-The Soldeu route then drew, but showed "Indicated route" where stock
-shows the street (`CARRER DE LA VALL`), and no voice prompt played. A
+The route to town B then drew, but showed "Indicated route" where stock
+shows the street name, and no voice prompt played. A
 whole-program profile (every Navi function entry with its return
 address, from the first `RouteCalcRequest` on) and a walk up the stock
 call graph from what the generated run never executed located the
@@ -314,8 +313,8 @@ the same emulated unit with the same unit state and GPS replay. The
 stock HDD was built from the install discs, with every routing, display
 and small search target in full and the large foreign search indexes as
 verified prefixes. Both units were driven to the same destination with
-the same key sequence; the stock unit first switches the country from
-Austria to Andorra. A QEMU plugin then provided:
+the same key sequence; the stock unit first switches the country to the
+test country. A QEMU plugin then provided:
 
 * entry registers at chosen PCs, placed at call return addresses to read
   results;
