@@ -337,3 +337,98 @@ node holds exactly its stored number of rows.
 The repair runs before the build validates, and its patches are part of
 the overlay the gate reads (see
 [read-only validation](#read-only-validation)).
+
+## A network split into standard cells
+
+A payload larger than one region (a city with its surroundings, then a
+country) splits the network on the standard grid instead of stretching one
+region over it: one level-1 region per 4800 × 2400 cell (10′ × 5′), one
+level-2 region per 19200 × 9600 parent, one level-4 region per 76800 × 38400
+and one level-6 region per 307200 × 153600 cell.
+
+| Element | Rule |
+| --- | --- |
+| Seams | A road that crosses a cell border is cut at the border. The two halves share one boundary node, placed exactly on the border and stored first in each frame, and each half owns a boundary row naming the other region and the node there. |
+| Costs | A cost spans consecutive display link IDs (ID and difference), so a cut never renumbers a link: each half keeps the IDs of the display pieces it covers. |
+| Contraction | Two costs of one cell join at a node that only they touch when the first ends there, the second starts there, their IDs run on and they share direction, class and road type. |
+| Node budget | A level-1 frame stores node ordinals in 13 bits (8191). Cells keep at most 8000 nodes. |
+| Link budget | A cell keeps at most 3200 costs, so its display level-1 parcel can carry a link for each of them (below). |
+| Thinning | A cell over either budget leaves out `service`, `living_street`, `unclassified`, `track`, `road` and then `residential` ways, in that order, contracting again after each step. The display keeps those streets. A destination on one snaps to a kept road, and the level-0 approach legs at both ends of a route still use them. |
+| Upper levels | Each region of levels 2, 4 and 6 keeps the richest road set that fits its node budget (below). Each joins its own links where only two of them meet and the IDs run on, so one upper cost spans several level-1 costs (see below). |
+
+Stock media make the same trade in dense centres. A sampled city-centre
+cell routes over 1,699 costs and 1,197 nodes. Most of its display class-1
+chains are display-only: the route-target bit is set and the
+route-correspondence bit is clear.
+
+### Upper levels
+
+Stock spans grow with the level. In one sampled level-4 region, 926 of the
+2,287 costs have a difference of five or more. The level-6 cell holds 3,438
+nodes for an area of 10°40′ × 5°20′. A node has one upper-node row for each
+level above that keeps it: a sampled city level-1 cell has 109, 62 and 45 nodes
+with one, two and three rows. A cost's `upper_levels` counts the levels
+above whose network contains it.
+
+The generated levels follow that shape:
+
+| Element | Rule |
+| --- | --- |
+| Membership | Each region of a level takes the first road set of its list whose network fits 4,600 nodes, just above the largest stock upper region (4,595); the row field would allow 8,191. Level 2: `motorway` to `secondary`, then to `primary`, then `motorway` and `trunk`. Level 4: the same, with the `primary` roads that carry an E-road `int_ref` before `motorway` and `trunk`. Level 6: `motorway` to `primary`, then E-road `primary`, then `motorway` and `trunk`, then `motorway` alone. Link roads come with their class; a link road with an end no other road of the level reaches is left out, repeatedly. Each level selects from the level below, so the sets nest. A dense region steps down, a sparse one keeps the full set: the choice depends on density only. Stock shows the same pattern, keeping from 4.5 % to 67 % of its trunk and primary length at level 6 depending on density, and every motorway. |
+| Joining | Two links of a level join at a node that has only them on that level, when the IDs run on and the direction, class and road type match. Level 2 joins only inside one level-1 cell. Levels 4 and 6 join inside their own cell and inside the display parcel that draws them (display levels 3 and 5); display parcels are not aligned with route cells. |
+| Upper rows | A non-boundary node gets an implicit row for level 2, then level 4, then level 6, stopping at the first level that does not keep it. The row names the twin node, and its `adjacent` count is the twin's row count. |
+| Slot order | Rows at a node are ordered by the level-1 cost at the node's end of each link, on every level. The level-1 rows whose cost reaches a level then line up with that level's rows, which is what the implicit mapping requires. |
+| Cost `upper_levels` | The number of levels above whose chosen network holds the cost. |
+
+Display level 2 draws level-2 costs, display level 3 level-4 costs and
+display level 5 level-6 costs. Each cost becomes a link that starts at the
+cost's first ID and is never joined to the next one. Roads a display level
+draws but its route level leaves out take the links of the highest level
+below that holds them.
+
+In the small test payload (3,501 level-1 nodes; 784, 617 and 255 on levels
+2, 4 and 6), a 30 km route across it calculates and
+is drawn at the 1 km to 15 km scales. Without the upper levels the coarsest
+scales draw nothing.
+
+### Coarse display chains carry cost starts
+
+Navi draws the calculated route at the 500 m scale and coarser from the
+coarse display parcels, not from the route geometry. The route items the
+map receives (`MPR_RouteData::SetRouteData`) are one level-0 approach leg at
+each end and level-1 items between them. Each level-1 item names its region:
+the cell bounds, the frame's ordinal, offset and size. Drawing at these
+scales depends on the display chains of that cell carrying the costs' first
+link IDs.
+
+In a stock dataset, every link ID carried by a coarse display chain is the
+first ID of a route cost:
+
+| Display level | Cost level the IDs start |
+| --- | --- |
+| 1 (500 m, 1 km) | 1 |
+| 2 (2.5 km, 5 km) | 1 or 2 |
+| 3 | 4 |
+
+A coarse chain therefore holds one link per cost. Its IDs skip numbers, so
+attribute bit 6 is clear, `link_id_b_diff` is the last link's displacement
+and every interior node carries its own displacement (change flag
+`8000`). For example, the displacements `1, 2, 6, 9, 10, 22, 30` give
+`link_id_b_diff` 30. Roads without an upper-level cost continue across a
+node where no other road drawn at that level meets, keeping their first
+cost's ID.
+
+When a display parcel has no link for some of a region's costs, the
+route in that region is not drawn at those scales. The level-1 drawing is
+complete only when the display parcel holds every cost of the cell.
+Measured on a city build before the link budget: the centre cell held
+6,144 costs, and its display level-1 parcel overflowed the 64K-word road
+block and left out its lowest class. That cell drew nothing between the
+level-0 approach legs, while the neighbouring cell drew its part. Stock
+has 92 % of the same cell's costs starting a display level-1 link.
+
+A display link takes about 18 words, measured over 64 generated level-1
+parcels. When a parcel still overflows, the builder leaves out
+display-only roads first, lowest class first. Next it joins links across
+undrawn junctions. It drops routed links only as a last resort, and the
+build reports when it does.
